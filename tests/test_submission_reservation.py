@@ -194,7 +194,7 @@ class TestInFlightCap:
         async def one():
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-                return await client.post(PRIVATE_URL, data={"solution_text": "abc"})
+                return await client.post(PRIVATE_URL, data={"solution_text": TEXT})
 
         response = asyncio.run(one())
         assert response.status_code == 429
@@ -317,7 +317,11 @@ class TestRejectedPhotosStillCount:
         assert db.query(SubmissionDB).count() == 0
 
 
-async def post_text(app, url: str, text: str = "abc") -> httpx.Response:
+# Long enough for a text-only submission (app/uploads.py SUBMISSION_TEXT_MIN_CHARS)
+TEXT = "Niech $n = 2k$, wtedy $n^2 = 4k^2$ jest parzyste."
+
+
+async def post_text(app, url: str, text: str = TEXT) -> httpx.Response:
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         return await client.post(url, data={"solution_text": text})
@@ -433,7 +437,7 @@ class TestReservationCleanup:
         assert response.status_code == 200
         assert response.headers["X-RateLimit-Remaining"] == "4"
         row = db.query(SubmissionDB).one()
-        assert row.solution_text == "abc" and row.status == SubmissionStatus.PENDING
+        assert row.solution_text == TEXT and row.status == SubmissionStatus.PENDING
 
 
 class TestOmjSubmitRequiresAccess:
@@ -459,7 +463,7 @@ class TestOmjSubmitRequiresAccess:
             return False
 
         monkeypatch.setattr(auth_module, "is_group_member_async", not_member)
-        response = TestClient(app).post(OMJ_URL, data={"solution_text": "x"})
+        response = TestClient(app).post(OMJ_URL, data={"solution_text": TEXT})
         assert response.status_code == 403
         assert response.json() == {"error": "Nie masz uprawnień do tej funkcji."}
 
@@ -493,7 +497,7 @@ class TestSpendLimitAtSubmit:
             raise AISpendLimitError(spend.SPEND_LIMIT_MESSAGE)
 
         monkeypatch.setattr(spend, "check_spend_limit", over)
-        response = TestClient(app).post(OMJ_URL, data={"solution_text": "x"})
+        response = TestClient(app).post(OMJ_URL, data={"solution_text": TEXT})
         assert response.status_code == 429
         assert response.json() == {"error": spend.SPEND_LIMIT_MESSAGE}
         assert response.headers["Retry-After"] == str(spend.SPEND_LIMIT_RETRY_AFTER_SECONDS)

@@ -278,6 +278,11 @@ class SubmissionDB(Base):
     # ([] for a text-only submission). Never edited after submit, so the column
     # is its own snapshot - nothing goes into scoring_meta for it.
     solution_text = Column(Text, nullable=True)
+    # SHA-256 of each photo as uploaded (before sanitizing), in the order of
+    # images. Used only to refuse re-grading the same photos and to warn about a
+    # photo sent for another task (app/resubmission.py). NULL for rows from
+    # before 2026-12-14 - those are never treated as duplicates.
+    photo_hashes = Column(JSON, nullable=True)
 
     # Scoring results (nullable for failed submissions)
     score = Column(Integer, nullable=True)

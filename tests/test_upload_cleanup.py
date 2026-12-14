@@ -311,8 +311,9 @@ class TestTypedSolution:
         assert files_left() == []
 
     def test_control_characters_stripped_and_newlines_normalised(self, client, db):
-        submit(client, [], solution_text="a\r\nb\x00c\rd")
-        assert db.query(SubmissionDB).one().solution_text == "a\nbc\nd"
+        pad = "x" * 30
+        submit(client, [], solution_text=f"a\r\nb\x00c\rd{pad}")
+        assert db.query(SubmissionDB).one().solution_text == f"a\nbc\nd{pad}"
 
     def test_eleven_files_keep_the_old_message(self, client, db):
         files = [image_part(f"{i}.jpg", jpeg_bytes()) for i in range(11)]

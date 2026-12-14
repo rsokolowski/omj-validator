@@ -516,6 +516,7 @@ class SubmissionRepository:
         hints_used: int = 0,
         solution_text: Optional[str] = None,
         pattern_id: Optional[str] = None,
+        photo_hashes: Optional[list[str]] = None,
     ) -> SubmissionDB:
         """Create a new submission.
 
@@ -533,6 +534,7 @@ class SubmissionRepository:
             pattern_id=pattern_id,
             images=images,
             solution_text=solution_text,
+            photo_hashes=photo_hashes,
             score=score,
             feedback=feedback,
             status=status,
@@ -786,10 +788,12 @@ class SubmissionRepository:
         images: list[str],
         solution_text: Optional[str],
         hints_used: Optional[int] = None,
+        photo_hashes: Optional[list[str]] = None,
     ) -> None:
         """Fill a reserved submission row in once its photos are on disk."""
         submission.images = images
         submission.solution_text = solution_text
+        submission.photo_hashes = photo_hashes
         if hints_used is not None:
             submission.hints_used = hints_used
         self.db.commit()

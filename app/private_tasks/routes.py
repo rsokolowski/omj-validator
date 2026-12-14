@@ -43,7 +43,14 @@ from ..models import (
 )
 from ..privacy import mask_user_id
 from ..rate_limits import release_reserved_submission, reserve_submission, settle_refused_submission
-from ..uploads import discard_uploads, save_uploaded_images, validate_image_batch, validate_submission_input
+from ..resubmission import check_resubmission, is_confirmed
+from ..uploads import (
+    discard_uploads,
+    photo_fingerprints,
+    save_uploaded_images,
+    validate_image_batch,
+    validate_submission_input,
+)
 from ..websocket.handler import process_submission_background
 from ..websocket.progress import progress_manager
 from . import service
@@ -521,6 +528,7 @@ async def submit_private_solution(
     task_id: str,
     images: list[UploadFile] = File(default=[]),
     solution_text: Optional[str] = Form(default=None),
+    confirm_other_task: Optional[str] = Form(default=None),
     db: Session = Depends(get_db),
 ):
     """Submit solution photos and/or typed text; grading runs in the background (WebSocket).
@@ -535,6 +543,20 @@ async def submit_private_solution(
     solution_text, input_error = validate_submission_input(images, solution_text)
     if input_error is not None:
         return input_error
+
+    # The same solution graded before, or a photo sent for another task -
+    # refused before a slot is reserved (app/resubmission.py)
+    photo_hashes = await photo_fingerprints(images)
+    resubmission_error = check_resubmission(
+        db,
+        user_id,
+        photo_hashes,
+        solution_text,
+        private_task_id=task.id,
+        confirmed_other_task=is_confirmed(confirm_other_task),
+    )
+    if resubmission_error is not None:
+        return resubmission_error
 
     # Same daily budget as OMJ submissions - it is the same kind of Gemini call.
     # The slot is reserved before any photo is processed (see reserve_submission).
@@ -557,6 +579,7 @@ async def submit_private_solution(
                 images=[service.relative_upload_path(p) for p in saved],
                 solution_text=solution_text,
                 hints_used=PrivateTaskRepository(db).take_pending_hints(task),
+                photo_hashes=photo_hashes,
             )
     except BaseException:
         # Our failure (or a cancelled request), not the student's: no photo

@@ -286,7 +286,8 @@ GET  /uploads/{path}                 # Serve uploaded images
   parent_manage 30 d); also the send log for the e-mail rate limits, so erasing an account
   only nulls `user_id` (FK SET NULL) and a childless parent row waits 24 h
 - `login_failures` - Failed password logins (login, HMAC of IP), 24 h
-- `submissions` - Solution submissions (user_id FK, year, etap, task_number, score, feedback)
+- `submissions` - Solution submissions (user_id FK, year, etap, task_number, score, feedback,
+  `photo_hashes`: SHA-256 per uploaded photo, NULL before 2026-12-14)
 - `deleted_account_quota` - Short-lived, pseudonymous rate-limit tombstones left by
   self-service account deletion, so erasing an account cannot reset the daily limit
 - `admin_access_log` - Audit trail of admin access to other users' data (RODO art. 5(2));
@@ -362,6 +363,12 @@ GET  /uploads/{path}                 # Serve uploaded images
    - AI analyzes task PDF + solution PDF + student images + the typed text, which is sent
      after the photos as a fenced `<rozwiazanie_ucznia_{nonce}>` block (random suffix per request)
      (`app/ai/prompt_builder.py::solution_text_block`); logs and Telegram carry its length only
+   - Before a slot is reserved, `app/resubmission.py` compares SHA-256 of the uploaded photos
+     (`submissions.photo_hashes`) with the student's earlier submissions: the same photos + text
+     as a graded submission of the same task -> 409 `already_graded` (no re-grade); a photo sent
+     for another task -> 409 `photo_from_other_task` unless `confirm_other_task=1`. Text alone
+     needs `SUBMISSION_TEXT_MIN_CHARS` (30) characters. The browser warns about photos under
+     1600 px on the longer side (webcam shots) - a tip, never a block
    - Results stored in PostgreSQL `submissions` table
    - OMJ scoring: 0, 2, 5, or 6 points
 

@@ -49,7 +49,9 @@ async function submitSolutionApi(
   imagePath: string
 ): Promise<{ status: number; headers: Record<string, string>; body: any }> {
   const fs = await import('fs');
-  const imageBuffer = fs.readFileSync(imagePath);
+  // Random tail: a fresh file each time, or the API refuses a repeat (app/resubmission.py)
+  const { randomBytes } = await import('crypto');
+  const imageBuffer = Buffer.concat([fs.readFileSync(imagePath), randomBytes(16)]);
 
   const response = await request.post(`${API_BASE_URL}/task/${year}/${etap}/${num}/submit`, {
     multipart: {

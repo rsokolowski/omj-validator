@@ -13,9 +13,15 @@ import {
 } from "@mui/material";
 import BrushIcon from "@mui/icons-material/Brush";
 import CloseIcon from "@mui/icons-material/Close";
-import { uploadFiles } from "@/lib/api/client";
-import { MAX_UPLOAD_FILES, SUBMISSION_TEXT_MAX_CHARS, getMaxScore } from "@/lib/utils/constants";
+import { APIError, uploadFiles } from "@/lib/api/client";
+import {
+  MAX_UPLOAD_FILES,
+  SUBMISSION_TEXT_MAX_CHARS,
+  SUBMISSION_TEXT_MIN_CHARS,
+  getMaxScore,
+} from "@/lib/utils/constants";
 import { countChars, formatCount, normalizeSolutionText } from "@/lib/utils/solutionText";
+import { type PhotoSize, formatPhotoSize, isLowResolution } from "@/lib/utils/photoQuality";
 import { LoginPrompt } from "@/components/common/LoginPrompt";
 import { MathContent } from "@/components/ui/MathContent";
 import { AiGeneratedNotice } from "@/components/ui/AiGeneratedNotice";
@@ -54,6 +60,10 @@ type SubmitStatus = "idle" | "processing" | "completed" | "failed";
 interface SelectedFile {
   file: File;
   url: string;
+  /** Made in the drawing dialog - never a low-resolution photo */
+  drawing?: boolean;
+  /** Pixel size once the browser decoded it; null when it cannot (HEIC) */
+  size?: PhotoSize | null;
 }
 
 /**
@@ -83,6 +93,8 @@ interface UploadState {
     feedback: string;
   };
   error?: string;
+  /** Server error code: "already_graded", "already_grading", "photo_from_other_task", ... */
+  errorCode?: string;
 }
 
 // WebSocket message types
@@ -133,6 +145,10 @@ export function SubmitSection({
   const textCount = countChars(normalizedText);
   const textTooLong = textCount > SUBMISSION_TEXT_MAX_CHARS;
   const hasSomething = files.length > 0 || normalizedText.length > 0;
+  // Text alone must be a solution, not a stray letter or a question about the last grade
+  const textTooShort =
+    files.length === 0 && textCount > 0 && textCount < SUBMISSION_TEXT_MIN_CHARS;
+  const lowResFiles = files.filter((f) => !f.drawing && f.size && isLowResolution(f.size));
   const helperId = useId();
   const [uploadState, setUploadState] = useState<UploadState>({
     status: "idle",
@@ -297,12 +313,27 @@ export function SubmitSection({
     }
   };
 
-  const addFiles = (newFiles: File[]) => {
+  const addFiles = (newFiles: File[], drawing = false) => {
     const imageFiles = newFiles.filter((file) => file.type.startsWith("image/"));
     const notImages = newFiles.length - imageFiles.length;
     const kept = imageFiles.slice(0, Math.max(0, MAX_UPLOAD_FILES - files.length));
     const dropped = imageFiles.length - kept.length;
-    setFiles([...files, ...kept.map((file) => ({ file, url: URL.createObjectURL(file) }))]);
+    const added: SelectedFile[] = kept.map((file) => ({ file, url: URL.createObjectURL(file), drawing }));
+    setFiles([...files, ...added]);
+    if (!drawing) {
+      // Pixel size for the low-resolution tip; a format the browser cannot
+      // decode (HEIC) gets null and no tip
+      // An <img> on the thumbnail URL: the browser reads the size without
+      // keeping a full bitmap of every phone photo in memory
+      added.forEach(({ url }) => {
+        const img = new Image();
+        const done = (size: PhotoSize | null) =>
+          setFiles((prev) => prev.map((f) => (f.url === url ? { ...f, size } : f)));
+        img.onload = () => done({ width: img.naturalWidth, height: img.naturalHeight });
+        img.onerror = () => done(null);
+        img.src = url;
+      });
+    }
     const notices: string[] = [];
     if (notImages > 0) notices.push(`Pominięto pliki, które nie są zdjęciami: ${notImages}.`);
     if (dropped > 0) {
@@ -314,7 +345,7 @@ export function SubmitSection({
 
   const addDrawing = (png: Blob) => {
     drawingCounterRef.current += 1;
-    addFiles([new File([png], `rysunek-${drawingCounterRef.current}.png`, { type: "image/png" })]);
+    addFiles([new File([png], `rysunek-${drawingCounterRef.current}.png`, { type: "image/png" })], true);
   };
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
@@ -339,10 +370,13 @@ export function SubmitSection({
     URL.revokeObjectURL(files[index].url);
     setFiles(files.filter((_, i) => i !== index));
     setFilesNotice("");
+    // A "sent for another task?" question was about the old selection
+    resetOutcome();
   };
 
-  const handleSubmit = async () => {
-    if (!hasSomething || textTooLong) return;
+  /** confirmOtherTask: the student said yes to "this photo was sent for another task" */
+  const handleSubmit = async (confirmOtherTask = false) => {
+    if (!hasSomething || textTooLong || textTooShort) return;
 
     // Reset state
     announcedAnalysisRef.current = false;
@@ -357,6 +391,7 @@ export function SubmitSection({
       const fields: Record<string, string> = {};
       // OMJ hints are revealed in the browser only; private tasks count them server-side
       if (!submitUrl && hintsUsage) fields.hints_used = String(hintsUsage.used);
+      if (confirmOtherTask) fields.confirm_other_task = "1";
       const result = await uploadFiles<SubmitResponse>(
         submitUrl ?? `/api/task/${year}/${etap}/${num}/submit`,
         files.map((f) => f.file),
@@ -376,6 +411,7 @@ export function SubmitSection({
         status: "failed",
         statusMessage: "",
         error: error instanceof Error ? error.message : "Wystąpił błąd podczas przesyłania",
+        errorCode: error instanceof APIError ? error.code : undefined,
       });
     }
   };
@@ -419,12 +455,14 @@ export function SubmitSection({
 
   const isProcessing = uploadState.status === "processing";
   const hasResult = uploadState.status === "completed" && Boolean(uploadState.result);
-  const canSend = hasSomething && !textTooLong && !isProcessing;
+  const canSend = hasSomething && !textTooLong && !textTooShort && !isProcessing;
   const helper = !hasSomething
     ? "Prześlij zdjęcia, rysunek albo wpisz rozwiązanie."
     : textTooLong
       ? `Skróć tekst do ${formatCount(SUBMISSION_TEXT_MAX_CHARS)} znaków.`
-      : null;
+      : textTooShort
+        ? `Wpisz całe rozumowanie (co najmniej ${SUBMISSION_TEXT_MIN_CHARS} znaków) albo dodaj zdjęcia.`
+        : null;
 
   // Jedno oznaczenie AI na sekcję: przy wyniku, jeśli wynik jest widoczny,
   // w przeciwnym razie tuż pod nagłówkiem (uprzedza, kto oceni rozwiązanie).
@@ -612,6 +650,23 @@ export function SubmitSection({
         </Box>
       )}
 
+      {lowResFiles.length > 0 && (
+        <Alert severity="warning" role="status" sx={{ mb: 2 }} data-testid="low-resolution-tip">
+          <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>
+            {lowResFiles.length === 1 ? "To zdjęcie może być nieczytelne" : "Te zdjęcia mogą być nieczytelne"}
+          </Typography>
+          <Typography variant="body2" sx={{ mb: 0.5 }}>
+            {lowResFiles.map((f) => `${f.file.name} (${formatPhotoSize(f.size as PhotoSize)})`).join(", ")}
+            {" – "}
+            {lowResFiles.length === 1 ? "ma" : "mają"} małą rozdzielczość, jak zdjęcia z kamerki komputera.
+            Drobne pismo bywa wtedy nieczytelne i ocena może być mniej trafna.
+          </Typography>
+          <Typography variant="body2">
+            Najlepiej zrób zdjęcie telefonem: z góry, przy dobrym świetle, tak żeby kartka wypełniała całe zdjęcie.
+          </Typography>
+        </Alert>
+      )}
+
       <Typography variant="subtitle1" component="h3" sx={{ color: "grey.800", mt: 1 }}>
         Albo wpisz rozwiązanie
       </Typography>
@@ -675,7 +730,23 @@ export function SubmitSection({
 
       {/* Error */}
       {uploadState.status === "failed" && uploadState.error && (
-        <Alert severity="error" sx={{ mb: 2 }}>
+        <Alert
+          severity={
+            uploadState.errorCode === "already_graded" || uploadState.errorCode === "already_grading"
+              ? "info"
+              : uploadState.errorCode === "photo_from_other_task"
+                ? "warning"
+                : "error"
+          }
+          sx={{ mb: 2 }}
+          action={
+            uploadState.errorCode === "photo_from_other_task" ? (
+              <Button color="inherit" size="small" onClick={() => handleSubmit(true)} sx={{ whiteSpace: "nowrap" }}>
+                Tak, wyślij
+              </Button>
+            ) : undefined
+          }
+        >
           {uploadState.error}
         </Alert>
       )}
@@ -686,7 +757,7 @@ export function SubmitSection({
         fullWidth
         disabled={!canSend}
         aria-describedby={helper && !isProcessing ? helperId : undefined}
-        onClick={handleSubmit}
+        onClick={() => handleSubmit()}
         sx={{ py: 1.5 }}
       >
         {isProcessing ? "Przetwarzanie..." : "Prześlij rozwiązanie"}

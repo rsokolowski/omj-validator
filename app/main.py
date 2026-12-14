@@ -71,9 +71,11 @@ from .uploads import (
     unprocessable_image_message as _unprocessable_image_message,
     flatten_transparency as _flatten_transparency,
     normalize_uploaded_image,
+    photo_fingerprints,
     save_uploaded_images,
     validate_submission_input,
 )
+from .resubmission import check_resubmission, is_confirmed
 from .rate_limits import (
     calculate_rate_limit_headers as _calculate_rate_limit_headers,
     rate_limit_reset_anchor as _rate_limit_reset_anchor,
@@ -908,6 +910,7 @@ async def submit_solution(
     images: list[UploadFile] = File(default=[]),
     solution_text: OptionalType[str] = Form(default=None),
     hints_used: OptionalType[int] = Form(None),
+    confirm_other_task: OptionalType[str] = Form(default=None),
     db: Session = Depends(get_db),
 ):
     """
@@ -952,6 +955,22 @@ async def submit_solution(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
 
+    # The same solution graded before, or a photo sent for another task -
+    # refused before a slot is reserved (app/resubmission.py)
+    photo_hashes = await photo_fingerprints(images)
+    resubmission_error = check_resubmission(
+        db,
+        user_id,
+        photo_hashes,
+        solution_text,
+        year=year,
+        etap=etap,
+        task_number=num,
+        confirmed_other_task=is_confirmed(confirm_other_task),
+    )
+    if resubmission_error is not None:
+        return resubmission_error
+
     from .websocket.progress import progress_manager
     from .websocket.handler import process_submission_background
 
@@ -985,6 +1004,7 @@ async def submit_solution(
                 submission,
                 images=[str(p.relative_to(settings.uploads_dir)) for p in saved_paths],
                 solution_text=solution_text,
+                photo_hashes=photo_hashes,
             )
     except BaseException:
         # Our failure (or a cancelled request), not the student's: no photo
@@ -2207,6 +2227,8 @@ async def admin_rerun_submission(
         status=SubmissionStatus.PENDING,
         private_task_id=original.private_task_id,
         hints_used=original.hints_used or 0,
+        # Same photos: the re-run must count for app/resubmission.py like the original
+        photo_hashes=original.photo_hashes,
     )
 
     # Initialize progress tracking (handler.py will set first status)

@@ -11,7 +11,7 @@
 import { test, expect } from '@playwright/test';
 import { loginAs, TEST_USERS } from './utils/auth';
 import { setGeminiScenario, resetGemini, GeminiScenario } from './utils/api';
-import { uploadAndSubmit } from './utils/submission';
+import { uniquePhoto, uploadAndSubmit } from './utils/submission';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -53,7 +53,7 @@ test.describe('Submission Flow', () => {
       // Upload multiple files
       const fileInput = page.locator('input[type="file"][accept="image/*"]');
       await expect(fileInput).toBeAttached({ timeout: 10000 });
-      await fileInput.setInputFiles([TEST_IMAGE, TEST_IMAGE_2]);
+      await fileInput.setInputFiles([uniquePhoto(TEST_IMAGE), uniquePhoto(TEST_IMAGE_2)]);
 
       // Should show 2 images uploaded - look for specific text
       await expect(page.getByText(/Zdjęcia i rysunki: 2 \/ 10/)).toBeVisible();
@@ -328,7 +328,7 @@ test.describe('Submission Flow', () => {
       await setGeminiScenario(request, 'success_score_6');
       const fileInput = page.locator('input[type="file"][accept="image/*"]');
       await expect(fileInput).toBeAttached({ timeout: 10000 });
-      await fileInput.setInputFiles(TEST_IMAGE_2);
+      await fileInput.setInputFiles(uniquePhoto(TEST_IMAGE_2));
 
       const submitButton = page.getByRole('button', { name: /prześlij/i });
       await expect(submitButton).toBeEnabled({ timeout: 5000 });
@@ -358,7 +358,7 @@ test.describe('Submission Flow', () => {
       await setGeminiScenario(request, 'success_score_6');
       const fileInput = page.locator('input[type="file"][accept="image/*"]');
       await expect(fileInput).toBeAttached({ timeout: 10000 });
-      await fileInput.setInputFiles(TEST_IMAGE_2);
+      await fileInput.setInputFiles(uniquePhoto(TEST_IMAGE_2));
 
       const submitButton = page.getByRole('button', { name: /prześlij/i });
       await expect(submitButton).toBeEnabled({ timeout: 5000 });
@@ -374,6 +374,44 @@ test.describe('Submission Flow', () => {
       const historyPaper = page.locator('text=Historia rozwiązań').locator('..');
       await expect(historyPaper.locator('text=2/6').first()).toBeVisible();
       await expect(historyPaper.locator('text=6/6').first()).toBeVisible();
+    });
+  });
+  test.describe('Repeated photos', () => {
+    test('the same photos are not graded twice; a photo from another task asks first', async ({ page }) => {
+      // One fixed copy, sent three times
+      const photo = uniquePhoto(TEST_IMAGE);
+      const fileInput = page.locator('input[type="file"][accept="image/*"]');
+      const submitButton = page.getByRole('button', { name: /prześlij rozwiązanie/i });
+
+      await page.goto('/task/2023/etap2/2');
+      await page.waitForLoadState('networkidle');
+      await fileInput.setInputFiles(photo);
+      // The fixture is 300x400 - the webcam-quality tip shows before sending
+      await expect(page.getByTestId('low-resolution-tip')).toContainText('małą rozdzielczość');
+      await submitButton.click();
+      await expect(page.getByText(/Wynik:\s*6\s*\/\s*6\s*punktów/)).toBeVisible({ timeout: 30000 });
+
+      // Same task, same photo: refused, with the earlier grade named
+      await fileInput.setInputFiles(photo);
+      await submitButton.click();
+      await expect(page.getByText(/To rozwiązanie zostało już ocenione .* \(6\/6 pkt\)/)).toBeVisible();
+
+      // Another task: the student is asked, and "Tak, wyślij" sends it anyway
+      await page.goto('/task/2023/etap2/3');
+      await page.waitForLoadState('networkidle');
+      await fileInput.setInputFiles(photo);
+      await submitButton.click();
+      await expect(page.getByText(/już wysłane jako rozwiązanie zadania 2 z II etapu \(2023\)/)).toBeVisible();
+      await page.getByRole('button', { name: 'Tak, wyślij' }).click();
+      await expect(page.getByText(/Wynik:\s*6\s*\/\s*6\s*punktów/)).toBeVisible({ timeout: 30000 });
+    });
+
+    test('a few words typed alone cannot be sent', async ({ page }) => {
+      await page.goto('/task/2023/etap2/2');
+      await page.waitForLoadState('networkidle');
+      await page.getByLabel('Tekst rozwiązania').fill('GDZIE TY WIDZISZ TE BLEDY');
+      await expect(page.getByRole('button', { name: /prześlij rozwiązanie/i })).toBeDisabled();
+      await expect(page.getByText(/co najmniej 30 znaków/)).toBeVisible();
     });
   });
 });

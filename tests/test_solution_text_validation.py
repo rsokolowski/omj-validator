@@ -80,9 +80,18 @@ class TestValidateSubmissionInput:
         assert error.status_code == 400
 
     def test_text_only_is_normalised(self):
-        text, error = validate_submission_input([], "  Niech $n$.\r\n")
+        text, error = validate_submission_input([], "  Niech $n = 2k$, wtedy $n^2 = 4k^2$ jest parzyste.\r\n")
         assert error is None
-        assert text == "Niech $n$."
+        assert text == "Niech $n = 2k$, wtedy $n^2 = 4k^2$ jest parzyste."
+
+    def test_text_alone_needs_the_minimum(self):
+        # Surrounding whitespace is stripped before counting
+        _, error = validate_submission_input([], "x" * 29 + " " * 40)
+        assert error.status_code == 400
+        assert "co najmniej 30 znaków" in error_of(error)
+        assert validate_submission_input([], "x" * 30)[1] is None
+        # Next to a photo any text goes
+        assert validate_submission_input([upload()], "x")[1] is None
 
     def test_photos_only_gives_none_text(self):
         text, error = validate_submission_input([upload()], None)
@@ -94,7 +103,7 @@ class TestValidateSubmissionInput:
 
     def test_over_cap(self, monkeypatch):
         monkeypatch.setattr(settings, "submission_text_max_chars", 5)
-        text, error = validate_submission_input([], "abcdef")
+        text, error = validate_submission_input([upload()], "abcdef")
         assert text is None
         assert error.status_code == 400
         assert error_of(error) == "Rozwiązanie jest za długie (maksymalnie 5 znaków)"

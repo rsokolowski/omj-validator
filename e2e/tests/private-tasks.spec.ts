@@ -9,6 +9,7 @@
 import { test, expect, Page } from '@playwright/test';
 import { loginAs, TEST_USERS } from './utils/auth';
 import { resetGemini, setExtractionProblems } from './utils/api';
+import { uniquePhoto } from './utils/submission';
 import * as path from 'path';
 
 const FIXTURES_DIR = path.join(__dirname, '..', 'fixtures');
@@ -58,7 +59,7 @@ test.describe('Moje zadania', () => {
     await setExtractionProblems(request, 1);
     await page.goto('/moje-zadania/nowe');
     await page.getByLabel('Wybierz zdjęcia zadania').setInputFiles(PROBLEM_PHOTO);
-    await page.getByLabel('Wybierz zdjęcia rozwiązania').setInputFiles(SOLUTION_PHOTO);
+    await page.getByLabel('Wybierz zdjęcia rozwiązania').setInputFiles(uniquePhoto(SOLUTION_PHOTO));
     await page.getByRole('button', { name: 'Odczytaj zadanie i oceń' }).click();
 
     // ?ocena= is dropped once the task page picks the grading up
@@ -71,7 +72,7 @@ test.describe('Moje zadania', () => {
   test('read and grade: several problems stop for picking exactly one', async ({ page }) => {
     await page.goto('/moje-zadania/nowe');
     await page.getByLabel('Wybierz zdjęcia zadania').setInputFiles(PROBLEM_PHOTO);
-    await page.getByLabel('Wybierz zdjęcia rozwiązania').setInputFiles(SOLUTION_PHOTO);
+    await page.getByLabel('Wybierz zdjęcia rozwiązania').setInputFiles(uniquePhoto(SOLUTION_PHOTO));
     await page.getByRole('button', { name: 'Odczytaj zadanie i oceń' }).click();
 
     const first = page.getByRole('checkbox', { name: /Suma dwóch kolejnych liczb/ });
@@ -102,7 +103,7 @@ test.describe('Moje zadania', () => {
     await page.getByRole('button', { name: 'Pokaż wskazówkę 1' }).click();
     await expect(page.getByText('Zapisz obie liczby za pomocą jednej zmiennej.')).toBeVisible();
 
-    await page.locator('input[type="file"][accept="image/*"]').setInputFiles(SOLUTION_PHOTO);
+    await page.locator('input[type="file"][accept="image/*"]').setInputFiles(uniquePhoto(SOLUTION_PHOTO));
     await page.getByRole('button', { name: 'Prześlij rozwiązanie' }).click();
     await expect(page.getByText(/Wynik: 6 \/ 6 punktów/)).toBeVisible({ timeout: 30000 });
     await expect(page.getByRole('heading', { name: /Historia rozwiązań \(1\)/ })).toBeVisible({ timeout: 15000 });

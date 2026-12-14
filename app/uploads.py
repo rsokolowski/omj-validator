@@ -7,6 +7,7 @@ were first written.
 """
 
 import asyncio
+import hashlib
 import logging
 import unicodedata
 import uuid
@@ -290,6 +291,13 @@ ALLOWED_IMAGE_TYPES = {
 ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"}
 MAX_IMAGES = 10
 
+# A typed solution sent without photos needs at least this many characters
+# (code points of the normalised text - what the counter under the editor shows). Shorter texts were never solutions: a stray letter, or a question
+# about the previous grade typed into the solution box - each one used up a
+# submission and a paid grading. Mirrored by SUBMISSION_TEXT_MIN_CHARS in
+# frontend/src/lib/utils/constants.ts.
+SUBMISSION_TEXT_MIN_CHARS = 30
+
 
 def validate_image_batch(images: list[UploadFile]) -> OptionalType[JSONResponse]:
     """400 response for an oversized or wrongly typed batch, else None.
@@ -345,6 +353,14 @@ def validate_submission_input(
             {"error": "Prześlij zdjęcia, rysunek albo wpisz rozwiązanie"},
             status_code=status.HTTP_400_BAD_REQUEST,
         )
+    if not images and text is not None and len(text) < SUBMISSION_TEXT_MIN_CHARS:
+        return None, JSONResponse(
+            {
+                "error": "To za mało, żeby ocenić rozwiązanie. Wpisz całe rozumowanie "
+                f"(co najmniej {SUBMISSION_TEXT_MIN_CHARS} znaków) albo dodaj zdjęcia."
+            },
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
     if text is not None and len(text) > settings.submission_text_max_chars:
         # "20 000", the way the counter in the browser formats it
         limit = f"{settings.submission_text_max_chars:,}".replace(",", " ")
@@ -357,6 +373,31 @@ def validate_submission_input(
         if batch_error is not None:
             return None, batch_error
     return text, None
+
+
+async def photo_fingerprints(images: list[UploadFile]) -> list[str]:
+    """SHA-256 of each upload's bytes as sent, in order; each upload is rewound.
+
+    Taken before the submission is reserved, so a photo that was already
+    graded can be refused without using up a slot (app/resubmission.py). The
+    bytes as sent, not the sanitized copy: the same file picked twice gives
+    the same digest. Reading stops at the size cap - save_uploaded_images
+    refuses such a file anyway.
+    """
+    max_size = settings.upload_max_size_mb * 1024 * 1024
+    digests: list[str] = []
+    for img in images:
+        digest = hashlib.sha256()
+        total = 0
+        while total <= max_size:
+            chunk = await img.read(64 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            digest.update(chunk)
+        await img.seek(0)
+        digests.append(digest.hexdigest())
+    return digests
 
 
 async def save_uploaded_images(

@@ -11,6 +11,7 @@
 import { test, expect, Page } from '@playwright/test';
 import { loginAs, TEST_USERS } from './utils/auth';
 import { resetGemini } from './utils/api';
+import { uniquePhoto } from './utils/submission';
 import * as path from 'path';
 
 const SOLUTION_PHOTO = path.join(__dirname, '..', 'fixtures', 'test-solution-2.jpg');
@@ -47,7 +48,7 @@ async function reviewOk(page: Page, patternId: string) {
 }
 
 async function submitSolution(page: Page) {
-  await page.getByLabel('Wybierz zdjęcia rozwiązania').setInputFiles(SOLUTION_PHOTO);
+  await page.getByLabel('Wybierz zdjęcia rozwiązania').setInputFiles(uniquePhoto(SOLUTION_PHOTO));
   await page.getByRole('button', { name: 'Prześlij rozwiązanie' }).click();
   await expect(page.getByText(/Wynik: 6 \/ 6 punktów/)).toBeVisible({ timeout: 30000 });
 }

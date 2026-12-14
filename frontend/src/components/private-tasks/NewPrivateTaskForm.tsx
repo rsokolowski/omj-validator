@@ -267,7 +267,11 @@ export function NewPrivateTaskForm() {
     try {
       const submitted = await uploadFiles<{ submission_id: string }>(
         `/api/private-tasks/${taskId}/submit`,
-        solutionFiles
+        solutionFiles,
+        undefined,
+        // The student picked these photos as the solution of the task made
+        // from this very form - no "sent for another task?" question here
+        { confirm_other_task: "1" }
       );
       // The task page follows the grading over the WebSocket
       router.push(`/moje-zadania/${taskId}?ocena=${submitted.submission_id}`);

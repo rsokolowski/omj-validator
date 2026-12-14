@@ -42,6 +42,9 @@ export const MAX_FILE_SIZE_MB = 10;
 // Typed solutions: mirrors settings.submission_text_max_chars (app/config.py),
 // counted in code points on both sides
 export const SUBMISSION_TEXT_MAX_CHARS = 20000;
+// A typed solution sent without photos needs this many code points (what the
+// counter shows) - mirrors SUBMISSION_TEXT_MIN_CHARS in app/uploads.py
+export const SUBMISSION_TEXT_MIN_CHARS = 30;
 
 export const ALLOWED_FILE_TYPES = [
   "image/jpeg",

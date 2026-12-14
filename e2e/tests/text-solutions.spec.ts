@@ -7,8 +7,11 @@ import { test, expect } from '@playwright/test';
 import { loginAs, TEST_USERS } from './utils/auth';
 import { resetGemini } from './utils/api';
 
+// Unique per run: the e2e database outlives a run, and the API refuses to grade
+// the same text twice for a task (app/resubmission.py)
 const SOLUTION =
-  'Niech $n$ będzie liczbą całkowitą. Wtedy $n(n+1)$ jest parzyste, bo jedna z liczb $n$, $n+1$ jest parzysta.\n$$n^2 + n = n(n+1)$$';
+  'Niech $n$ będzie liczbą całkowitą. Wtedy $n(n+1)$ jest parzyste, bo jedna z liczb $n$, $n+1$ jest parzysta.\n$$n^2 + n = n(n+1)$$' +
+  `\nPróba ${Date.now()}.`;
 
 test.describe('Typed solutions', () => {
   test.beforeEach(async ({ context, request }) => {
