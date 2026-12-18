@@ -3,8 +3,12 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
-# Install system dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Install system dependencies. The upgrade pulls Debian security fixes the
+# python:slim tag has not picked up yet; build-and-push.sh passes the date as
+# APT_REFRESH so this layer is rebuilt at least once a day instead of cached forever.
+ARG APT_REFRESH
+RUN apt-get update && apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends \
     gcc \
     libpq-dev \
     curl \

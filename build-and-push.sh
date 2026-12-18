@@ -117,7 +117,7 @@ if [ "$BUILD_API" = true ]; then
     fi
 
     echo "Building API image: $API_IMAGE:$TAG"
-    docker build -t "$API_IMAGE:$TAG" -f Dockerfile .
+    docker build --pull --build-arg APT_REFRESH="$(date +%F)" -t "$API_IMAGE:$TAG" -f Dockerfile .
 
     if [ "$PUSH" = true ]; then
         echo "Pushing $API_IMAGE:$TAG"
@@ -129,7 +129,7 @@ fi
 # Build Frontend
 if [ "$BUILD_FRONTEND" = true ]; then
     echo "Building frontend image: $FRONTEND_IMAGE:$TAG"
-    docker build -t "$FRONTEND_IMAGE:$TAG" \
+    docker build --pull -t "$FRONTEND_IMAGE:$TAG" \
         --build-arg FASTAPI_URL="$FASTAPI_URL" \
         --build-arg NEXT_PUBLIC_WS_URL="$WS_URL" \
         -f frontend/Dockerfile frontend/
