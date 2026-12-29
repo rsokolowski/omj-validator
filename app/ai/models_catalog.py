@@ -27,7 +27,7 @@ class ModelInfo:
     pricing: dict = field(default_factory=dict)
 
 
-# Claude prices: platform.claude.com pricing, checked 2026-10-12.
+# Claude prices: platform.claude.com pricing, checked 2026-12-29.
 # cache_write is the 5-minute TTL rate (1.25x input).
 LONG_CACHE_READ_FACTOR = 0.1
 LONG_CACHE_WRITE_FACTOR = 1.25
@@ -35,6 +35,8 @@ LONG_CACHE_WRITE_FACTOR = 1.25
 CATALOG: tuple[ModelInfo, ...] = (
     ModelInfo("gemini", "gemini-3.8-flash", "Gemini 3.8 Flash"),
     ModelInfo("gemini", "gemini-3.1-pro-preview", "Gemini 3.1 Pro (preview)"),
+    ModelInfo("anthropic", "claude-opus-5-6", "Claude Opus 5.6",
+              {"input": 4.00, "output": 20.00, "cache_read": 0.20, "cache_write": 5.00}),
     ModelInfo("anthropic", "claude-opus-5-5", "Claude Opus 5.5",
               {"input": 4.00, "output": 20.00, "cache_read": 0.20, "cache_write": 5.00}),
     ModelInfo("anthropic", "claude-sonnet-5-5", "Claude Sonnet 5.5",

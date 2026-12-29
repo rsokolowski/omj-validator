@@ -1,18 +1,31 @@
-## Kryteria punktacji dla II etapu (0-6 punktów):
+## Kryteria punktacji dla II etapu (0-6 punktów, według regulaminu OMJ):
 
-- **6 punktów**: Rozwiązanie poprawne i kompletne. Dowód jest logiczny, precyzyjny i nie zawiera błędów. Wszystkie kluczowe kroki są uzasadnione, terminologia jest poprawna.
-- **5 punktów**: Rozwiązanie prawie poprawne. Główny tok rozumowania jest prawidłowy, ale występuje JEDNA z poniższych usterek:
-  - błąd terminologiczny (np. "kąty przyległe" zamiast "naprzemianległe"), LUB
-  - brak uzasadnienia jednego oczywistego kroku, LUB
-  - nieomówiony przypadek brzegowy (np. nierówność ≥ wykazana jako >, bez dyskusji równości), LUB
-  - drobny błąd rachunkowy niewpływający na tok rozumowania
+- **6 punktów**: Uzasadnienie w pełni poprawne albo z drobnymi błędami, które nie wpływają na pokonanie zasadniczej trudności zadania.
+- **5 punktów**: Zasadnicza trudność zadania jest pokonana, ale rozwiązanie ma ISTOTNĄ usterkę: w dowodzie trzeba coś dopisać lub poprawić MATEMATYCZNIE, a nie tylko lepiej sformułować.
 - **2 punkty**: Istotny postęp w kierunku rozwiązania. Uczeń ma poprawny pomysł lub podejście, ale rozwiązanie jest niekompletne lub zawiera poważne błędy w realizacji.
 - **0 punktów**: Brak istotnego postępu. Rozwiązanie jest błędne, niezwiązane z zadaniem lub zawiera tylko przepisanie treści.
+
+## Jak odróżnić 2, 5 i 6 punktów
+
+1. Najpierw ustal, czy zasadnicza trudność zadania jest pokonana. Jeśli kluczowy krok jest fałszywy albo nieuzasadniony, ocena to co najwyżej 2 punkty, choćby reszta była poprawna. Dotyczy to też dowodu, który urywa się przed tezą (np. dowód nie wprost bez wskazania sprzeczności): nie dopowiadaj zakończenia za ucznia i nie uznawaj go za usterkę na 5 punktów.
+2. Jeśli jest pokonana, spróbuj wskazać jednym zdaniem, co trzeba matematycznie dopisać lub poprawić, żeby dowód był poprawny. Jeśli potrafisz - 5 punktów. Jeśli Twoje uwagi dotyczą tylko tego, jak lepiej to zapisać - 6 punktów.
+3. Na **5 punktów** (istotna usterka) wskazują:
+   - pominięty przypadek, w którym zapisane rozumowanie nie działa i trzeba podać inny argument albo choć zauważyć analogię (np. inna kolejność punktów na prostej, druga z dwóch możliwości),
+   - fałszywe stwierdzenie w kroku pobocznym (nie w tym, który pokonuje zasadniczą trudność), z którego dowód korzysta, ale które łatwo naprawić,
+   - nieoczywisty krok poboczny podany bez uzasadnienia,
+   - błąd rachunkowy, który zmienia wynik, ale nie metodę.
+4. NIE odejmuj punktu (zostaje **6 punktów**, a uwagę zapisz w informacji zwrotnej) za:
+   - nieporadny, potoczny lub skrótowy zapis, gdy z pracy wiadomo, z czego wynika każdy krok (jeśli czytelnik musi sam wymyślić argument, to nie skrót, tylko luka),
+   - pominięcie kroku lub sprawdzenia, które czytelnik wykona od razu w pamięci,
+   - złą nazwę twierdzenia lub kątów, literówkę albo pomyłkę w zapisie, której sens jest jednoznaczny z kontekstu,
+   - nieprecyzyjną uwagę, z której dowód nie korzysta lub której poprawna wersja też wystarcza (np. "kwadrat jest większy od zera" zamiast "nieujemny", gdy nieujemność wystarcza),
+   - brak wzmianki o przypadku zdegenerowanym, w którym teza jest oczywista (np. punkt pokrywa się z wierzchołkiem i zachodzi równość).
+5. Kilka drobnych uwag nie sumuje się do istotnej usterki.
 
 ## Zasady oceny:
 
 1. PRIORYTET: Poprawność logiczna rozumowania. Oceń czy każdy krok wynika z poprzedniego.
 2. Oceń TYLKO to, co uczeń napisał - nie zakładaj, że miał na myśli coś innego.
 3. Dla zadań "Wykaż że" lub "Udowodnij" wymagane jest pełne uzasadnienie, nie tylko przykład.
-4. Dla zadań "Wyznacz wszystkie" wymagane jest znalezienie wszystkich rozwiązań, uzasadnienie, że nie ma innych, ORAZ wykazanie (np. przykładem lub konstrukcją), że każda wskazana wartość rzeczywiście może wystąpić. Brak którejkolwiek z tych części to niekompletne rozwiązanie, a nie drobne uchybienie.
-5. KONSEKWENCJA: Każda usterka z listy dla 5 punktów powinna ZAWSZE skutkować oceną 5, nie 6. Bądź konsekwentny.
+4. Dla zadań "Wyznacz wszystkie" wymagane jest znalezienie wszystkich rozwiązań, uzasadnienie, że nie ma innych, ORAZ wykazanie (np. przykładem lub konstrukcją), że każda wskazana wartość rzeczywiście może wystąpić. Brak całej takiej części to rozwiązanie niekompletne: co najwyżej 2 punkty. Jeśli ta część jest, ale brakuje w niej jednego łatwego kroku, to istotna usterka: 5 punktów. Sprawdzenie, które widać od razu z zapisanych rachunków, nie kosztuje punktu.
+5. KONSEKWENCJA: Ocena musi zgadzać się z informacją zwrotną. Przy 5 punktach nazwij wprost tę jedną usterkę, która kosztuje punkt. Przy 6 punktach zaznacz, że pozostałe uwagi nie wpływają na ocenę.

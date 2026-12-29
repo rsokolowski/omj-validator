@@ -309,6 +309,15 @@ def test_max_tokens_with_truncated_json_on_aux_is_provider_error(make_provider):
         asyncio.run(p.generate_private_task_meta("Tytuł", "Treść"))
 
 
+def test_schema_enforcement_failure_is_never_parsed(make_provider):
+    # Opus 5.6 can stop with a 200 whose text does not match the schema, even when it is valid JSON
+    p, _ = make_provider("claude-opus-5-6", final=message(text='{"score": 6}', stop_reason="schema_enforcement_failed"))
+    with pytest.raises(AIProviderError) as info:
+        asyncio.run(p.analyze_solution_stream(TASK_PDF, None, [], 1, solution_text="x"))
+    assert not isinstance(info.value, AIContentBlockedError)
+    assert str(info.value) == "Nie udało się odczytać rozwiązania. Spróbuj ponownie."
+
+
 def test_fallback_served_response_is_recorded(make_provider):
     final = message(model="claude-opus-5")
     final.content.insert(0, SimpleNamespace(type="fallback"))
@@ -507,6 +516,7 @@ def test_structured_output_schema_is_strict_and_shared_schemas_untouched(make_pr
 
 
 @pytest.mark.parametrize("model, path", [
+    ("claude-opus-5-6", "beta"),
     ("claude-opus-5-5", "beta"),
     ("claude-sonnet-5-5", "beta"),
     ("claude-haiku-5-5", "messages"),

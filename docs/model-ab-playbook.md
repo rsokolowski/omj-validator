@@ -135,8 +135,10 @@ under `$EVAL/data/uploads/`. Write a JSON file:
 Scoring reminders, from the official scoring sheets:
 
 - etap1: 3 for a complete solution, 1 for significant progress, 0 otherwise.
-- etap2 / etap3: 6 complete, 5 complete with a minor gap, 2 significant
-  partial progress, 0 otherwise.
+- etap2 / etap3: 6 complete (clumsy wording and small slips included), 5 main
+  difficulty overcome but some mathematics must be added or corrected, 2
+  significant partial progress or an unfinished proof, 0 otherwise. See
+  "Jak odróżnić 2, 5 i 6 punktów" in the scoring prompts.
 - An answer without justification is 0 even if correct.
 - A proof that hinges on a false step is 0 or partial, never full marks,
   however close the final line looks.
@@ -225,3 +227,5 @@ it around and never commit it.
 |---|---|---|---|---|
 | 2026-07-31 | gemini-3.1-pro-preview | gemini-3.6-flash | ad hoc | led to the flash switch (see `scripts/rescore_eval.py` history) |
 | 2026-09-05 | gemini-3.7-flash | gemini-3.8-flash | 10, stratified | report kept outside the repository |
+| 2026-10-12 | gemini-3.8-flash | Claude Haiku / Sonnet / Opus 5.5 | 17 | prod moved to Opus 5.5 on 2026-10-13 |
+| 2026-12-29 | claude-opus-5-5 | claude-opus-5-6 | 15, disputed grades | same scores, faster; report kept outside the repository |

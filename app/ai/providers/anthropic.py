@@ -11,9 +11,10 @@ Request options (claude-api skill reference, anthropic 1.13.0):
 - structured output: ``output_config={"format": {"type": "json_schema",
   "schema": ...}, "effort": ...}``; the API requires ``additionalProperties:
   false`` on every object, so the shared schemas are sent as strict copies;
-- thinking: adaptive (the only mode on Claude Opus 5.5); grading asks for
-  ``display: "summarized"`` so thinking text can be streamed to the student;
-- refusals: ``stop_reason == "refusal"``. Opus 5.5 / Sonnet 5.5 opt into the
+- thinking: adaptive (the only mode on Claude Opus 5.6 / 5.5); grading asks for
+  ``display: "summarized"`` so thinking text can be streamed to the student
+  (Opus 5.6 sends each summary only when its thinking block ends);
+- refusals: ``stop_reason == "refusal"``. Opus 5.6 / 5.5 and Sonnet 5.5 opt into the
   server-side fallback (``fallbacks="default"`` + beta
   ``server-side-fallback-2026-07-01``); Haiku 5.5 has none.
 
@@ -109,7 +110,7 @@ PING_SCHEMA = {
 # Server-side refusal fallback ("default" scalar form needs exactly this header).
 # Not for Haiku 5.5: it has no server-side fallback.
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
-FALLBACK_MODELS = frozenset({"claude-opus-5-5", "claude-sonnet-5-5"})
+FALLBACK_MODELS = frozenset({"claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-5"})
 
 # Messages API per-image limits: 5 MB on the base64-encoded form (the SDK's
 # DEFAULT_MAX_IMAGE_BASE64_BYTES in anthropic/lib/tools/agent_toolset.py) and
@@ -429,7 +430,9 @@ class AnthropicProvider:
             )
             raise AIContentBlockedError(BLOCKED_MESSAGE)
         text = _final_text(final)
-        if (stop_reason == "max_tokens" and not _is_json_object(text)) or not text.strip():
+        # Opus 5.6: a 200 whose output never matched the schema - the text may be cut-off JSON
+        schema_failed = stop_reason == "schema_enforcement_failed"
+        if schema_failed or (stop_reason == "max_tokens" and not _is_json_object(text)) or not text.strip():
             # An empty aux answer must not read as "no problem found" / "no manipulation"
             logger.warning(
                 f"[Claude] Unusable response stop_reason={stop_reason} chars={len(text)} request_id={request_id}"

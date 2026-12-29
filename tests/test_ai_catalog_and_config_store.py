@@ -31,6 +31,7 @@ def test_catalog_is_exactly_the_curated_list():
     assert ids == [
         ("gemini", "gemini-3.8-flash"),
         ("gemini", "gemini-3.1-pro-preview"),
+        ("anthropic", "claude-opus-5-6"),
         ("anthropic", "claude-opus-5-5"),
         ("anthropic", "claude-sonnet-5-5"),
         ("anthropic", "claude-haiku-5-5"),

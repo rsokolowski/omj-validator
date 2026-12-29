@@ -58,23 +58,23 @@ if [[ -n "$IDS" ]]; then
     WHERE="id in ($IN_LIST)"
     SQL="select json_agg(row_to_json(s)) from (
            select id, year, etap, task_number, score, issue_type, abuse_score,
-                  feedback, images, timestamp
-           from submissions where status='COMPLETED' and $WHERE
+                  feedback, images, solution_text, timestamp
+           from submissions where status='COMPLETED' and private_task_id is null and $WHERE
            order by timestamp desc) s;"
 else
     SINCE_CLAUSE=""
     [[ -n "$SINCE" ]] && SINCE_CLAUSE="and timestamp >= '$SINCE'"
     SQL="with c as (
            select id, year, etap, task_number, score, issue_type, abuse_score,
-                  feedback, images, timestamp,
+                  feedback, images, solution_text, timestamp,
                   row_number() over (
                     partition by etap,
                       case when issue_type <> 'none' then 'flagged' else score::text end
                     order by timestamp desc) as rn
-           from submissions where status='COMPLETED' $SINCE_CLAUSE)
+           from submissions where status='COMPLETED' and private_task_id is null $SINCE_CLAUSE)
          select json_agg(row_to_json(s)) from (
            select id, year, etap, task_number, score, issue_type, abuse_score,
-                  feedback, images, timestamp
+                  feedback, images, solution_text, timestamp
            from c order by rn, timestamp desc limit $N) s;"
 fi
 
