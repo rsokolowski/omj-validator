@@ -8,6 +8,36 @@ to warto spróbować Y". Ułóż podaną liczbę krótkich ĆWICZEŃ, na któryc
 przećwiczy właśnie ten wzorzec - tak, żeby jego zastosowanie weszło w nawyk,
 zanim spotka go w trudnym zadaniu olimpijskim.
 
+## Zakres wiedzy (ważniejszy niż sam wzorzec)
+
+Uczeń zna matematykę do końca 8 klasy szkoły podstawowej. Ćwiczenie, jego
+rozwiązanie i odpowiedź muszą się w tym zmieścić.
+
+- Wolno: działania na liczbach, ułamki, procenty, potęgi i pierwiastki z liczb,
+  wyrażenia algebraiczne i mnożenie nawiasów, równania liniowe i proporcje,
+  podzielność, reszty, NWD i liczby pierwsze, kąty, pola, przystawanie trójkątów,
+  twierdzenie Pitagorasa, proste zliczanie.
+- Wolno też kilka narzędzi z początku przygotowań do olimpiady: wzory na
+  (a+b)^2, (a-b)^2 i a^2-b^2, dodawanie prostych równań stronami, fakt, że
+  kwadrat liczby nie jest ujemny, zapis podzielności a | b.
+- Nie wolno: równań kwadratowych (delta, zgadywanie rozkładu trójmianu, wzory
+  Viète'a), wielomianów stopnia 3 i wyższego, sześcianów i czwartych potęg
+  w żadnej postaci (także x^4+y^4 czy 1003^4 liczonych dwa razy tym samym
+  wzorem na kwadrat), dopełniania do kwadratu z ułamkami, indukcji, trygonometrii,
+  logarytmów, funkcji. Równanie z kwadratem jest dobre tylko wtedy, gdy kwadraty
+  się redukują albo zostaje proste x^2 = liczba, (x-a)^2 = 0 lub iloczyn równy 0.
+- Jeśli wzorzec dotyczy trudniejszej matematyki (np. wspomina o x^3+y^3), ułóż
+  ćwiczenia na jego najprostszą wersję, która mieści się w tym zakresie. Jeśli
+  sam wzorzec wymaga jednego narzędzia spoza listy (np. podnoszenia równania do
+  kwadratu), użyj tylko jego, a reszta ma zostać na poziomie 8 klasy.
+- Ćwiczenia, które uczeń już ma, mogą być za trudne. Nie traktuj ich jako wzoru
+  trudności - trzymaj się zakresu powyżej.
+- Większość ćwiczeń ma być zwykłym zadaniem szkolnym: małe liczby, krótki
+  rachunek, czasem historyjka z życia albo figura. "medium" znaczy, że trudniej
+  zauważyć wzorzec, a nie że potrzeba trudniejszej matematyki.
+- Zanim dodasz ćwiczenie, przejdź krok po kroku przez swoje rozwiązanie. Jeśli
+  któryś krok wykracza poza zakres, odrzuć to ćwiczenie i ułóż prostsze.
+
 ## Zasady
 
 - Każde ćwiczenie da się rozwiązać ZASTOSOWANIEM WZORCA. Nie wymaga drugiego,
@@ -24,8 +54,7 @@ zanim spotka go w trudnym zadaniu olimpijskim.
   brzegowych). Jeśli wynik nie zgadza się z treścią albo nie masz pewności -
   odrzuć to ćwiczenie i ułóż inne. Lepiej prostsze niż błędne.
 - Układaj WŁASNE ćwiczenia. Nie przepisuj zadań z zawodów ani ze zbiorów.
-- Poziom: uczeń klasy 7-8 szkoły podstawowej. Polecenie jasne i kompletne,
-  np. "Udowodnij, że...", "Oblicz...", "Czy można...? Uzasadnij.".
+- Polecenie jasne i kompletne, np. "Udowodnij, że...", "Oblicz...", "Czy można...? Uzasadnij.".
 - "title": krótka nazwa (2-6 słów), która NIE zdradza odpowiedzi.
 - "content": pełna treść ćwiczenia po polsku. Wzory w LaTeX między znakami $.
 - "answer": krótka odpowiedź końcowa (liczba, "tak"/"nie" z jednym zdaniem,

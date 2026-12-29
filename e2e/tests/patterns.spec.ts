@@ -117,14 +117,14 @@ test.describe('Wzorce', () => {
     await expect(page.getByTestId('review-trigger')).toContainText('W zadaniu pojawiają się kolejne liczby całkowite',
       { timeout: 15000 });
     const exercise = page.getByTestId('review-exercise');
-    await expect(exercise).toBeVisible();
+    await expect(exercise).toContainText('Ćwiczenie: łatwe');
     await page.getByRole('button', { name: 'Zadanie zrobione' }).click();
     await expect(page.getByTestId('review-answer')).toBeVisible();
     await expect(page.getByTestId('review-solution')).toBeVisible();
     await expect(page.getByTestId('review-pattern')).toBeVisible();
     await expect(page.getByText('Czy ten wzorzec był w rozwiązaniu?')).toBeVisible();
     await page.getByRole('button', { name: 'Tak, z tym wzorcem' }).click();
-    await expect(page.getByText(/Poziom 1 · następna powtórka/)).toBeVisible();
+    await expect(page.getByText(/Wzorzec: poziom 1 · następna powtórka/)).toBeVisible();
     await page.getByRole('button', { name: 'Zakończ' }).click();
     await expect(page.getByText('Na dziś wszystko')).toBeVisible();
 
@@ -170,7 +170,7 @@ test.describe('Wzorce', () => {
     await expect(page.getByTestId('review-trigger')).toBeVisible();
     await page.getByRole('button', { name: 'Zadanie zrobione' }).click();
     await page.getByRole('button', { name: 'Tak, z tym wzorcem' }).click();
-    await expect(page.getByText(/Poziom 2 · następna powtórka/)).toBeVisible();
+    await expect(page.getByText(/Wzorzec: poziom 2 · następna powtórka/)).toBeVisible();
 
     await page.goto(`/wzorce/${id}`);
     await expect(page.getByTestId('review-history')).toContainText(/Ćwiczenie „.+” · Inny sposób · Poziom 2/);
@@ -179,7 +179,7 @@ test.describe('Wzorce', () => {
     await makeDue(page, id);
     await page.goto('/wzorce/powtorka');
     await page.getByRole('button', { name: 'Zadanie nie zrobione' }).click();
-    await expect(page.getByText(/Poziom 1 · następna powtórka/)).toBeVisible();
+    await expect(page.getByText(/Wzorzec: poziom 1 · następna powtórka/)).toBeVisible();
     await expect(page.getByTestId('review-pattern')).toContainText('Jedna z nich jest parzysta');
     await expect(page.getByTestId('review-solution')).toBeVisible();
     await expect(page.getByText('Czy ten wzorzec był w rozwiązaniu?')).toHaveCount(0);

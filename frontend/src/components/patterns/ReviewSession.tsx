@@ -7,7 +7,7 @@ import { CategoryBadge } from "@/components/ui/CategoryBadge";
 import { APIError } from "@/lib/api/client";
 import { patternsApi } from "@/lib/api/patterns";
 import { Pattern, ReviewCard, ReviewOutcome } from "@/lib/types";
-import { PATTERN_LEVEL_NAMES, REVIEW_OUTCOMES } from "@/lib/utils/constants";
+import { EXERCISE_LEVEL_LABELS, PATTERN_LEVEL_NAMES, REVIEW_OUTCOMES } from "@/lib/utils/constants";
 import { formatDay } from "./formatDay";
 
 /**
@@ -16,6 +16,9 @@ import { formatDay } from "./formatDay";
  * yet, a plain card; rated: saved; failed: the card could not be loaded.
  */
 type Stage = "loading" | "solve" | "check" | "recall" | "recalled" | "rated" | "failed" | "done";
+
+/** How well the wzorzec is remembered - worded so it is not read as the exercise's difficulty */
+const patternLevel = (level: number) => `Wzorzec: ${(PATTERN_LEVEL_NAMES[level] ?? `Poziom ${level}`).toLowerCase()}`;
 
 /**
  * Today's queue, one card at a time: an exercise for the wzorzec, solved on
@@ -154,7 +157,7 @@ export function ReviewSession() {
         <Box sx={{ display: "flex", gap: 1, mb: 2, flexWrap: "wrap" }}>
           {current.category && <CategoryBadge category={current.category} size="small" />}
           <Typography variant="caption" sx={{ color: "grey.600", alignSelf: "center" }}>
-            {PATTERN_LEVEL_NAMES[current.level]}
+            {patternLevel(current.level)}
           </Typography>
         </Box>
 
@@ -173,7 +176,9 @@ export function ReviewSession() {
 
         {exercise && (
           <Box sx={{ p: 2, mb: 2, bgcolor: "grey.50", borderRadius: 1 }} data-testid="review-exercise">
-            <Typography variant="overline" sx={{ color: "grey.600" }}>Ćwiczenie</Typography>
+            <Typography variant="overline" sx={{ color: "grey.600" }}>
+              Ćwiczenie{exercise.level && `: ${EXERCISE_LEVEL_LABELS[exercise.level]}`}
+            </Typography>
             <Box sx={{ fontWeight: 600, mb: 1 }}>
               <MathContent content={exercise.title} />
             </Box>
@@ -286,7 +291,7 @@ export function ReviewSession() {
         {stage === "rated" && result && (
           <Box>
             <Alert severity="success" sx={{ mb: 2 }}>
-              {PATTERN_LEVEL_NAMES[result.level]} · następna powtórka {formatDay(result.due_on)}
+              {patternLevel(result.level)} · następna powtórka {formatDay(result.due_on)}
             </Alert>
             <Button variant="contained" onClick={next}>
               {index + 1 < queue.length ? "Następna karta" : "Zakończ"}
