@@ -27,6 +27,8 @@ import { MathContent } from "@/components/ui/MathContent";
 import { AiGeneratedNotice } from "@/components/ui/AiGeneratedNotice";
 import { useHintsUsage } from "./HintsUsageContext";
 import { DrawingDialog } from "./DrawingDialog";
+import type { DisputeView } from "@/lib/types";
+import { GradeDispute } from "./GradeDispute";
 import { SolutionTextEditor } from "./SolutionTextEditor";
 
 interface SubmitSectionProps {
@@ -88,6 +90,9 @@ interface UploadState {
   status: SubmitStatus;
   statusMessage: string;
   result?: {
+    submission_id: string;
+    /** A dispute changed the score: its conversation stays even under the maximum */
+    raised?: boolean;
     score: number;
     max_score: number;
     feedback: string;
@@ -139,6 +144,8 @@ export function SubmitSection({
   const [filesNotice, setFilesNotice] = useState("");
   const [solutionText, setSolutionText] = useState("");
   const [drawingOpen, setDrawingOpen] = useState(false);
+  // Last dispute state of the shown result; the history below is reloaded when it changes
+  const disputeStateRef = useRef<DisputeView["dispute_state"]>(null);
   // Numbers drawings within this visit: rysunek-1.png, rysunek-2.png, ...
   const drawingCounterRef = useRef(0);
   const normalizedText = normalizeSolutionText(solutionText);
@@ -197,6 +204,27 @@ export function SubmitSection({
       prev.status === "processing" || prev.status === "idle" ? prev : { status: "idle", statusMessage: "" }
     );
 
+  const handleDisputeView = useCallback(
+    (view: DisputeView) => {
+      if (view.dispute_state === disputeStateRef.current) return;
+      disputeStateRef.current = view.dispute_state;
+      const { score } = view;
+      if (score !== null) {
+        setUploadState((prev) =>
+          prev.result && prev.result.score !== score
+            ? { ...prev, result: { ...prev.result, score, raised: true } }
+            : prev
+        );
+      }
+      if (onCompleted) {
+        onCompleted();
+      } else {
+        router.refresh();
+      }
+    },
+    [onCompleted, router]
+  );
+
   const connectWebSocket = useCallback(
     (wsPath: string) => {
       // Determine WebSocket URL
@@ -244,11 +272,13 @@ export function SubmitSection({
             case "completed":
               // Wynik oglasza <Alert role="alert"> - nie dublujemy go tutaj.
               setLiveMessage("");
+              disputeStateRef.current = null;
               const maxScore = getMaxScore(etap ?? null);
               setUploadState({
                 status: "completed",
                 statusMessage: "",
                 result: {
+                  submission_id: msg.submission_id,
                   score: msg.score,
                   max_score: maxScore,
                   feedback: msg.feedback,
@@ -725,6 +755,11 @@ export function SubmitSection({
               <MathContent content={uploadState.result.feedback} />
             </Box>
           </Alert>
+          {(uploadState.result.raised || uploadState.result.score < uploadState.result.max_score) && (
+            <Box sx={{ mb: 2 }}>
+              <GradeDispute submissionId={uploadState.result.submission_id} onView={handleDisputeView} />
+            </Box>
+          )}
         </>
       )}
 

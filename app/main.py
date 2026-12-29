@@ -115,6 +115,7 @@ from .models import (
     AiProviderOption,
     DeleteAccountRequest,
     DeleteAccountResponse,
+    DisputeDecisionRequest,
     SubmissionResult,
     TaskCategory,
     TaskStatus,
@@ -144,11 +145,14 @@ from .patterns import service as pattern_service  # noqa: E402
 from .accounts.routes import router as accounts_router  # noqa: E402
 from .accounts import service as account_service  # noqa: E402
 from .push.routes import router as push_router  # noqa: E402
+from .disputes import service as dispute_service  # noqa: E402
+from .disputes.routes import router as disputes_router  # noqa: E402
 
 app.include_router(private_tasks_router)
 app.include_router(patterns_router)
 app.include_router(accounts_router)
 app.include_router(push_router)
+app.include_router(disputes_router)
 
 # Split deployment: frontend on a different site than the API (explicit
 # opt-in). FRONTEND_URL alone - production sets it for the OAuth callback while
@@ -324,6 +328,12 @@ def release_interrupted_exercise_batches() -> None:
     from .patterns.exercises import release_interrupted_batches
 
     release_interrupted_batches()
+
+
+@app.on_event("startup")
+async def release_interrupted_disputes() -> None:
+    """End the grade disputes a restart killed as failed (see disputes.service)."""
+    dispute_service.spawn(dispute_service.release_interrupted())
 
 
 def _run_pattern_reminders_once() -> None:
@@ -1532,6 +1542,12 @@ async def etap_detail_api(
     }
 
 
+def _student_submissions(db: Session, submissions: list) -> list[dict]:
+    """student_view of each, plus the state of a disputed grade (null when none)."""
+    states = dispute_service.dispute_states(db, [s.id for s in submissions])
+    return [{**s.student_view(), "dispute_state": states.get(s.id)} for s in submissions]
+
+
 @app.get("/api/task/{year}/{etap}/{num}")
 async def task_detail_api(
     request: Request,
@@ -1582,7 +1598,7 @@ async def task_detail_api(
     return {
         "task": task.model_dump(mode="json"),
         "stats": stats,
-        "submissions": [s.student_view() for s in submissions],
+        "submissions": _student_submissions(db, submissions),
         "pdf_links": pdf_links,
         "user": _public_user(user),
         "is_authenticated": user is not None,
@@ -1619,7 +1635,7 @@ async def task_history_api(
 
     return {
         "task": task.model_dump(mode="json"),
-        "submissions": [s.student_view() for s in submissions],
+        "submissions": _student_submissions(db, submissions),
     }
 
 
@@ -1696,6 +1712,7 @@ async def my_submissions(
 
     # Private tasks referenced on this page, in one query
     private_tasks = _private_tasks_by_id(db, db_submissions)
+    dispute_states = dispute_service.dispute_states(db, [s.id for s in db_submissions])
 
     # Enrich submissions with task metadata
     submissions_list = []
@@ -1740,6 +1757,7 @@ async def my_submissions(
             "error_message": sub.error_message,
             "images": sub.images or [],
             "solution_text": sub.solution_text,
+            "dispute_state": dispute_states.get(sub.id),
         })
 
     return {
@@ -2146,6 +2164,65 @@ async def admin_put_ai_config(
         fallback_reason=fallback_reason,
         failover=ai_factory.failover_status(effective),
     )
+
+
+@app.get("/api/admin/disputes")
+async def admin_disputes(request: Request, waiting: bool = True, db: Session = Depends(get_db)):
+    """Disputed grades: those waiting for a decision, or the latest 50 messages (admin only)."""
+    _require_admin(request)
+    await _record_admin_access(request, resource="admin_disputes_list")
+
+    items = []
+    for row in dispute_service.list_for_admin(db, waiting_only=waiting):
+        sub = row.submission
+        task = None if sub.private_task_id else get_task(sub.year, sub.etap, sub.task_number)
+        user = sub.user
+        items.append({
+            **dispute_service.serialize_message(row),
+            "decided_at": ensure_utc(row.decided_at).isoformat() if row.decided_at else None,
+            "history": [
+                dispute_service.serialize_message(r)
+                for r in sub.disputes
+                if r.id < row.id and r.status != dispute_service.FAILED
+            ],
+            "submission": {
+                "id": sub.id,
+                "year": sub.year,
+                "etap": sub.etap,
+                "task_number": sub.task_number,
+                "private_task_id": sub.private_task_id,
+                "task_title": (
+                    task.title if task else (sub.private_task.title if sub.private_task else None)
+                ),
+                "user_label": (user.email or user.login or user.name) if user else None,
+                "timestamp": ensure_utc(sub.timestamp).isoformat(),
+                "images": sub.images or [],
+                "solution_text": sub.solution_text,
+                "score": sub.score,
+                "max_score": _get_max_score(sub.etap),
+                "feedback": dispute_service.graded_feedback(row),
+                "issue_type": sub.issue_type.value,
+            },
+        })
+    return {"disputes": items}
+
+
+@app.post("/api/admin/disputes/{dispute_id}/decision")
+async def admin_decide_dispute(
+    request: Request,
+    dispute_id: int,
+    body: DisputeDecisionRequest,
+    db: Session = Depends(get_db),
+):
+    """Approve the proposed score or keep the grade (admin only)."""
+    _require_admin(request)
+    admin = get_current_user(request) or {}
+    row = dispute_service.decide(db, dispute_id, body.accept, admin.get("email"))
+    submission_id, subject, state = row.submission_id, row.submission.user_id, row.status
+    await _record_admin_access(
+        request, resource="admin_dispute_decision", subject_user_id=subject, resource_id=submission_id
+    )
+    return {"success": True, "status": state}
 
 
 @app.post("/api/admin/submissions/{submission_id}/rerun")

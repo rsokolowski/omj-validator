@@ -127,6 +127,15 @@ def aux_in_flight_seconds() -> int:
     return settings.gemini_timeout + settings.anthropic_timeout + 60
 
 
+# ai_usage kinds that send a grading's material and wait in the grading queue
+GRADE_SIZED_KINDS = ("grade_dispute",)
+
+
+def grade_sized_in_flight_seconds() -> int:
+    """The same for a call that first waits for a grading slot."""
+    return settings.ai_grading_queue_timeout + aux_in_flight_seconds()
+
+
 def spent_last_24h(db: Session, now: Optional[datetime] = None) -> float:
     """Estimated USD spent on AI calls in the rolling window (see module docstring)."""
     now = now or _naive_utc_now()
@@ -162,19 +171,26 @@ def spent_last_24h(db: Session, now: Optional[datetime] = None) -> float:
         .filter(AIUsageDB.created_at >= since)
         .scalar()
     )
-    unrecorded_aux = (
-        db.query(func.count(AIUsageDB.id))
-        .filter(
-            AIUsageDB.created_at >= now - timedelta(seconds=aux_in_flight_seconds()),
-            # A failover note without a cost is a finished (double-failed) call
-            or_(AIUsageDB.meta.is_(None), and_(usage_cost.is_(None), usage_primary.is_(None))),
+
+    def unrecorded(seconds: int, kinds_filter) -> int:
+        return (
+            db.query(func.count(AIUsageDB.id))
+            .filter(
+                AIUsageDB.created_at >= now - timedelta(seconds=seconds),
+                kinds_filter,
+                # A failover note without a cost is a finished (double-failed) call
+                or_(AIUsageDB.meta.is_(None), and_(usage_cost.is_(None), usage_primary.is_(None))),
+            )
+            .scalar()
+            or 0
         )
-        .scalar()
-    )
+
+    unrecorded_aux = unrecorded(aux_in_flight_seconds(), AIUsageDB.kind.notin_(GRADE_SIZED_KINDS))
+    grade_sized = unrecorded(grade_sized_in_flight_seconds(), AIUsageDB.kind.in_(GRADE_SIZED_KINDS))
     total = float(recorded_grading or 0) + float(recorded_aux or 0)
-    if in_flight or unrecorded_aux:
+    if in_flight or unrecorded_aux or grade_sized:
         grading_unit, aux_unit = _unit_costs()
-        total += (in_flight or 0) * grading_unit + (unrecorded_aux or 0) * aux_unit
+        total += ((in_flight or 0) + grade_sized) * grading_unit + unrecorded_aux * aux_unit
     return total
 
 

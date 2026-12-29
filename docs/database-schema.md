@@ -107,6 +107,14 @@ Expires after `RETENTION_AI_USAGE_DAYS`.
 `deleted_account_quota` also carries `ai_usage_count` (migration 006), so
 erasing an account does not reset these limits either.
 
+### grade_disputes
+
+One message of a student who disagrees with a grade ("Nie zgadzam się z oceną"),
+the model's answer and the admin's decision. `status`: checking -> answered |
+waiting -> approved | rejected; failed does not count. At most one checking /
+waiting row per submission (partial unique index `uq_grade_disputes_open`).
+Deleted with the submission.
+
 ### patterns
 
 Problem-solving patterns a student wrote down ("Wzorce"): "when I see

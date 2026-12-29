@@ -580,6 +580,28 @@ class ExercisesResult(BaseModel):
     meta: dict = {}
 
 
+# Disputed grades ("Nie zgadzam się z oceną"); mirrored in frontend constants.ts
+DISPUTE_MESSAGE_MAX = 500
+DISPUTE_ANSWER_MAX = 2500
+
+
+class DisputeResult(BaseModel):
+    """The grader's second look at a disputed grade."""
+
+    raises: bool = False
+    score: Optional[int] = None  # the proposed score, only when raises
+    answer: str
+    meta: dict = {}
+
+
+class DisputeRequest(BaseModel):
+    message: str = Field(max_length=4 * DISPUTE_MESSAGE_MAX)  # exact cap after normalising
+
+
+class DisputeDecisionRequest(BaseModel):
+    accept: bool
+
+
 class PatternDraft(BaseModel):
     """A pattern being written: split into trigger/action, or one free sentence."""
 

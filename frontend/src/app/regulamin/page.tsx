@@ -18,7 +18,7 @@ const RETENTION_ADMIN_AUDIT = "12 miesięcy";
 
 // Zmieniajac tekst, zmien tez TERMS_VERSION w app/config.py (data zapisywana
 // przy kazdej zgodzie) - obie wartosci opisuja te sama wersje dokumentu.
-const LAST_UPDATED = "20 października 2026";
+const LAST_UPDATED = "29 grudnia 2026";
 // Konto czekajace na zgode rodzica - app/accounts/service.py PENDING_TTL
 const PENDING_DAYS = 14;
 
@@ -416,6 +416,10 @@ export default function RegulaminPage() {
             <li>informacja, którego zadania dotyczyły i kiedy zostały wysłane,</li>
             <li>przyznana liczba punktów i treść informacji zwrotnej,</li>
             <li>
+              jeśli nie zgadzasz się z oceną: Twoje wiadomości o niej, odpowiedzi
+              programu i decyzja, czy ocena się zmienia,
+            </li>
+            <li>
               dane techniczne o przebiegu analizy (nazwa użytego modelu, czas,
               koszt, treść odpowiedzi modelu),
             </li>
@@ -622,6 +626,11 @@ export default function RegulaminPage() {
               rozwiązania i treść zadania, a nazwy plików są losowe,
             </li>
             <li>
+              gdy <strong>nie zgadzasz się z oceną</strong>, praca jest wysyłana
+              jeszcze raz, razem z dotychczasową oceną i Twoimi wiadomościami o
+              niej,
+            </li>
+            <li>
               przy pracy ze <strong>wzorcami</strong> trafia tam tylko tekst:
               szkic wzorca, Twoje odpowiedzi, treść zadania, z którego pochodzi
               wzorzec, i informacja zwrotna z oceny &ndash; bez zdjęć i bez
@@ -816,7 +825,8 @@ export default function RegulaminPage() {
             <li>
               <strong>
                 Zgłoszenia razem ze zdjęciami i rysunkami, wpisanym tekstem
-                rozwiązania, wynikami i informacjami zwrotnymi
+                rozwiązania, wynikami, informacjami zwrotnymi i wiadomościami o
+                ocenie
               </strong>{" "}
               &ndash; przez {RETENTION_SUBMISSIONS} od przesłania. Po tym czasie
               usuwany jest zarówno wpis w bazie (razem z wpisanym tekstem), jak
@@ -933,11 +943,19 @@ export default function RegulaminPage() {
             program, żaden człowiek nie sprawdza wyniku, zanim go zobaczysz.
           </Typography>
           <Typography paragraph>
-            <strong>Możesz zakwestionować ocenę.</strong> Jeśli uważasz, że wynik
-            jest błędny, napisz na{" "}
-            <MuiLink href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</MuiLink> i
-            podaj numer zgłoszenia. Pracę obejrzy człowiek i można zlecić ponowną
-            analizę.
+            <strong>Możesz zakwestionować ocenę.</strong> Pod oceną niższą niż
+            maksymalna jest przycisk &bdquo;Nie zgadzam się z oceną&rdquo;. Napisz,
+            z czym się nie zgadzasz, a program sprawdzi pracę jeszcze raz i
+            odpowie. Liczy się tylko to, co jest w wysłanej pracy. Ocena nie może
+            się przez to obniżyć. Jeśli program uzna, że się pomylił, zaproponuje
+            wyższą ocenę, a o zmianie zdecyduje człowiek. Do jednej oceny możesz
+            wysłać 3 wiadomości, a w ciągu doby najwyżej 10.
+          </Typography>
+          <Typography paragraph>
+            Możesz też napisać na{" "}
+            <MuiLink href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</MuiLink>.
+            Podaj, którego zadania i której próby dotyczy sprawa &ndash; pracę
+            obejrzy człowiek.
           </Typography>
           <Typography paragraph>
             <strong>Wykrywanie nieprawidłowości.</strong> Program sprawdza także,

@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional, Protocol, runtime_checkable
 
 from ..models import (
+    DisputeResult,
     ExercisesResult,
     LinkResult,
     PrivateExtractionResult,
@@ -12,6 +13,7 @@ from ..models import (
     SubmissionResult,
     SuggestResult,
 )
+from .requests import GradeReview
 
 
 @runtime_checkable
@@ -79,6 +81,10 @@ class AIProvider(Protocol):
         solution_text: Optional[str] = None,
     ) -> SubmissionResult:
         """Grade a solution to a private task (no official solution exists)."""
+        ...
+
+    async def review_grade(self, review: GradeReview) -> DisputeResult:
+        """A second look at a grade the student disputes (same material as the grading)."""
         ...
 
     async def refine_pattern(

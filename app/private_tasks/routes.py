@@ -378,11 +378,14 @@ async def get_task_detail(request: Request, task_id: str, db: Session = Depends(
     # Same stale-row cleanup the OMJ history applies
     submission_repo._mark_stale_submissions_failed(submissions)
     completed = [s.score for s in submissions if s.status == SubmissionStatus.COMPLETED and s.score is not None]
+    from ..disputes.service import dispute_states as load_dispute_states  # imports this package
+
+    dispute_states = load_dispute_states(db, [s.id for s in submissions])
 
     return {
         "task": serialize_task(task),
         "submissions": [
-            submission_repo.to_pydantic(s).student_view()
+            {**submission_repo.to_pydantic(s).student_view(), "dispute_state": dispute_states.get(s.id)}
             for s in submissions
         ],
         "stats": {

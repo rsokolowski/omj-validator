@@ -1,15 +1,17 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { Paper, Typography, Box, Chip, Button, Collapse, Divider, CircularProgress } from "@mui/material";
 import ErrorOutlineIcon from "@mui/icons-material/ErrorOutline";
 import HourglassEmptyIcon from "@mui/icons-material/HourglassEmpty";
-import { Submission } from "@/lib/types";
+import { DisputeView, Submission } from "@/lib/types";
 import { getMaxScore } from "@/lib/utils/constants";
 import { formatDate } from "@/lib/utils/dates";
 import { MathContent } from "@/components/ui/MathContent";
 import { AiGeneratedNotice } from "@/components/ui/AiGeneratedNotice";
 import { SolutionTextBlock } from "@/components/task/SolutionTextBlock";
+import { DisputeStateChip } from "@/components/task/DisputeStateChip";
+import { GradeDispute } from "@/components/task/GradeDispute";
 
 interface SubmissionHistoryProps {
   submissions: Submission[];
@@ -18,6 +20,18 @@ interface SubmissionHistoryProps {
 
 export function SubmissionHistory({ submissions, totalCount }: SubmissionHistoryProps) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  // The dispute panel may know a newer score than the page was loaded with
+  const [disputes, setDisputes] = useState<Record<string, DisputeView>>({});
+  const handleDisputeView = useCallback(
+    (view: DisputeView) => setDisputes((current) => ({ ...current, [view.submission_id]: view })),
+    []
+  );
+  const [lastLoaded, setLastLoaded] = useState(submissions);
+  if (lastLoaded !== submissions) {
+    // Reloaded: the page data is the newer one now
+    setLastLoaded(submissions);
+    setDisputes({});
+  }
 
   const getScoreColor = (score: number, maxScore: number) => {
     const ratio = score / maxScore;
@@ -121,7 +135,11 @@ export function SubmissionHistory({ submissions, totalCount }: SubmissionHistory
       <AiGeneratedNotice variant="evaluation" style={{ marginBottom: "16px" }} />
 
       <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-        {submissions.map((submission, index) => {
+        {submissions.map((loaded, index) => {
+          const dispute = disputes[loaded.id];
+          const submission = dispute
+            ? { ...loaded, score: dispute.score, dispute_state: dispute.dispute_state }
+            : loaded;
           const maxScore = getMaxScore(submission.etap);
           const isExpanded = expandedId === submission.id;
 
@@ -144,11 +162,12 @@ export function SubmissionHistory({ submissions, totalCount }: SubmissionHistory
                   },
                 }}
               >
-                <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
+                <Box sx={{ display: "flex", alignItems: "center", gap: 2, flexWrap: "wrap", rowGap: 1 }}>
                   <Typography variant="body2" sx={{ color: "grey.500", minWidth: 24 }}>
                     #{totalCount - index}
                   </Typography>
                   {renderStatusChip(submission, maxScore)}
+                  <DisputeStateChip state={submission.dispute_state} />
                   <Typography variant="body2" sx={{ color: "grey.600" }}>
                     {formatDate(submission.timestamp)}
                   </Typography>
@@ -209,6 +228,9 @@ export function SubmissionHistory({ submissions, totalCount }: SubmissionHistory
                     </Box>
                   )}
                   {submission.solution_text && <SolutionTextBlock text={submission.solution_text} />}
+                  {isExpanded && submission.status === "completed" && (
+                    <GradeDispute submissionId={submission.id} onView={handleDisputeView} />
+                  )}
                 </Box>
               </Collapse>
             </Box>

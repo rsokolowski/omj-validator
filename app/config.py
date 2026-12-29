@@ -172,6 +172,7 @@ class Settings(BaseSettings):
     rate_limit_pattern_suggests_per_user_per_day: int = 10  # "Podpowiedz wzorzec"
     rate_limit_pattern_links_per_user_per_day: int = 10     # OMJ task suggestions
     rate_limit_pattern_exercises_per_user_per_day: int = 6  # Exercise batches (5 each)
+    rate_limit_disputes_per_user_per_day: int = 10          # "Nie zgadzam się z oceną" messages
 
     # Data retention (RODO art. 5(1)(e) - storage limitation)
     # Submissions belong to children, so nothing may be kept "just in case".
@@ -224,7 +225,7 @@ class Settings(BaseSettings):
     public_base_url: str = "https://omj-validator.pl"
     # Date of the /regulamin text, stored with every consent record. Bump it
     # together with LAST_UPDATED in frontend/src/app/regulamin/page.tsx.
-    terms_version: str = "2026-10-20"
+    terms_version: str = "2026-12-29"
 
     # Cloudflare Turnstile on registration (the steps that create an account
     # or e-mail a parent). Disabled while TURNSTILE_SECRET_KEY is unset (dev,

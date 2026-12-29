@@ -14,6 +14,7 @@ from typing import AsyncIterator, Optional, Callable, Any
 
 from ...config import settings
 from ...models import (
+    DisputeResult,
     ExercisesResult,
     LinkResult,
     PrivateExtractionResult,
@@ -36,6 +37,7 @@ from ..pattern_parsing import (
 from ..parsing import parse_ai_response
 from ..prompt_builder import CLOSING_LINE, build_prompt, solution_text_block
 from .. import requests as ai_requests
+from ..dispute_parsing import DISPUTE_SCHEMA, parse_dispute_response
 from ..schemas import RESPONSE_JSON_SCHEMA
 from ..private_parsing import (
     EXTRACTION_SCHEMA,
@@ -585,6 +587,8 @@ class GeminiProvider:
         num_images: int,
         image_paths: list[Path] = None,
         solution_text: Optional[str] = None,
+        opening: Optional[str] = None,
+        closing: tuple[str, ...] = (CLOSING_LINE,),
     ) -> list:
         """Build content parts list for API request.
 
@@ -597,7 +601,7 @@ class GeminiProvider:
         result_idx = 0
 
         # The text (provider-neutral) labels the parts in the order added below
-        full_prompt = ai_requests.omj_grading_text(
+        full_prompt = opening or ai_requests.omj_grading_text(
             prompt_text, task_number, has_solution_pdf, num_images, bool(solution_text)
         )
 
@@ -668,7 +672,7 @@ class GeminiProvider:
         # last part so nothing the student wrote can come after it.
         if solution_text:
             content_parts.append(solution_text_block(solution_text))
-        content_parts.append(CLOSING_LINE)
+        content_parts.extend(closing)
 
         # Prepend prompt text to content
         content_parts.insert(0, full_prompt)
@@ -1271,9 +1275,16 @@ class GeminiProvider:
             "api_time": round(time.time() - started, 2),
         }
 
-    async def _generate_json(self, contents: list, schema: dict) -> tuple[str, dict]:
-        """One non-streaming, schema-constrained call. Returns (text, usage meta)."""
+    async def _generate_json(self, contents: list, schema: dict, grading: bool = False) -> tuple[str, dict]:
+        """One non-streaming, schema-constrained call. Returns (text, usage meta).
+
+        ``grading``: a call about a student's work - the grading safety
+        thresholds and PDF resolution.
+        """
+        extra = {"media_resolution": self._get_media_resolution()} if grading else {}
         config = self._config(
+            grading=grading,
+            **extra,
             thinking_config=self._thinking_config(),
             response_mime_type="application/json",
             response_json_schema=schema,
@@ -1377,6 +1388,49 @@ class GeminiProvider:
         result = parse_exercises_response(text)
         result.meta = meta
         return result
+
+    async def review_grade(self, review: ai_requests.GradeReview) -> DisputeResult:
+        """Second look at a grade: the grading's own parts, another prompt and schema."""
+        started = time.time()
+        logger.info(
+            f"[Gemini Dispute] model={self._model_name}, etap={review.ladder}, images={len(review.image_paths)}, "
+            f"text_chars={len(review.solution_text or '')}, message_chars={len(review.message)}"
+        )
+        opening = ai_requests.review_opening_text(review)
+        closing = (ai_requests.review_tail_text(review), ai_requests.DISPUTE_CLOSING_LINE)
+        uploaded: list = []
+        skip_cached = False
+        try:
+            if review.etap is None:
+                image_parts, uploaded = await self._image_parts(review.image_paths)
+                contents = [opening]
+                for index, part in enumerate(image_parts, 1):
+                    contents.append(ai_requests.photo_label(index))
+                    contents.append(part)
+                if review.solution_text:
+                    contents.append(solution_text_block(review.solution_text))
+                contents.extend(closing)
+            else:
+                skip_cached = not self._disable_file_cache
+                uploaded, has_solution_pdf = await self._upload_files(
+                    review.task_pdf_path, review.solution_pdf_path, review.image_paths
+                )
+                contents = self._build_content_parts(
+                    "", uploaded, review.task_number, bool(has_solution_pdf), len(review.image_paths),
+                    image_paths=review.image_paths, solution_text=review.solution_text,
+                    opening=opening, closing=closing,
+                )
+            text, meta = await self._generate_json(contents, DISPUTE_SCHEMA, grading=True)
+            return parse_dispute_response(text, review.ladder, review.score, meta)
+        except AIProviderError:
+            raise
+        except Exception as e:
+            logger.error(
+                f"[Gemini Dispute] {type(e).__name__} {_ping_status_text(e)} (after {time.time() - started:.1f}s)"
+            )
+            raise map_error(e, AUX_BLOCKED_MESSAGE)
+        finally:
+            await self._cleanup_files(uploaded, skip_cached=skip_cached)
 
     async def analyze_private_solution_stream(
         self,

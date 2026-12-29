@@ -786,9 +786,19 @@ def pattern_link_response(body: dict) -> dict:
     return {"links": links, "abuse_score": 0}
 
 
+def dispute_response(body: dict) -> dict:
+    """A disputed grade: raised to 6 when the message says "linijce", else kept."""
+    raised = "linijce" in json.dumps(body, ensure_ascii=False).rsplit("Nowa wiadomość ucznia", 1)[-1]
+    if raised:
+        return {"verdict": "raise", "score": 6, "answer": "Masz rację, uzasadnienie $n(n+1)$ jest w pracy."}
+    return {"verdict": "keep", "score": 5, "answer": "Punkt kosztuje krok, w którym $n$ jest nieparzyste."}
+
+
 def private_call_kind(body: dict) -> Optional[str]:
     """'extract' / 'meta' / pattern_* for schema-constrained calls, None for grading."""
     config = json.dumps(body.get("generationConfig") or body.get("generation_config") or {})
+    if '"verdict"' in config and '"answer"' in config and '"variants"' not in config:
+        return "dispute"
     if '"exercises"' in config:
         return "pattern_exercises"
     if '"variants"' in config:
@@ -826,6 +836,8 @@ async def generate_content(model: str, request: Request):
                 **PRIVATE_EXTRACTION_RESPONSE,
                 "problems": PRIVATE_EXTRACTION_RESPONSE["problems"][:config.extraction_problems],
             }
+        elif kind == "dispute":
+            payload = dispute_response(body)
         elif kind == "pattern_refine":
             payload = PATTERN_REFINE_RESPONSE
         elif kind == "pattern_suggest":

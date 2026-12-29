@@ -173,7 +173,9 @@ def _alert(primary: Key, fallback: Key, error: AIUnavailableError, opened: bool)
     send_telegram_in_background(build_failover_message(label(primary), label(fallback), error, minutes))
 
 
-_GRADING_METHODS = frozenset({"analyze_solution", "analyze_solution_stream", "analyze_private_solution_stream"})
+_GRADING_METHODS = frozenset(
+    {"analyze_solution", "analyze_solution_stream", "analyze_private_solution_stream", "review_grade"}
+)
 
 
 def _primary_cost_estimate(method: str, error: Optional[AIUnavailableError], primary: Key) -> float:
@@ -191,11 +193,12 @@ def _note(primary: Key, reason: str, primary_cost: float = 0.0) -> dict:
 
 
 def failure_meta(error: BaseException) -> Optional[dict]:
-    """Meta to store for a call that failed after a failover ({"failover": note}),
-    so the failed primary's estimated cost still counts toward the daily cap;
-    None for any other failure."""
+    """Meta to store for a failed call that was (or may have been) billed, so its
+    cost still counts toward the daily cap: {"failover": note} after a failover,
+    the usage of an answer that could not be used (dispute_parsing). Else None."""
     note = getattr(error, "failover_note", None)
-    return {"failover": note} if note else None
+    usage = getattr(error, "usage_meta", None) or {}
+    return ({**usage, "failover": note} if note else usage) or None
 
 
 def _mark(result: Any, primary: Key, reason: str, primary_cost: float = 0.0) -> Any:
@@ -291,6 +294,9 @@ class FailoverProvider:
 
     async def analyze_private_solution_stream(self, *args, **kwargs):
         return await self._call("analyze_private_solution_stream", *args, **kwargs)
+
+    async def review_grade(self, *args, **kwargs):
+        return await self._call("review_grade", *args, **kwargs)
 
     async def extract_private_tasks(self, *args, **kwargs):
         return await self._call("extract_private_tasks", *args, **kwargs)

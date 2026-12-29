@@ -36,6 +36,7 @@ from PIL import Image, ImageOps
 
 from ...config import settings
 from ...models import (
+    DisputeResult,
     ExercisesResult,
     LinkResult,
     PrivateExtractionResult,
@@ -46,6 +47,7 @@ from ...models import (
 )
 from ...skills import get_all_skills
 from .. import requests as ai_requests
+from ..dispute_parsing import DISPUTE_SCHEMA, parse_dispute_response
 from ..factory import (
     UNAVAILABLE_AUTH,
     UNAVAILABLE_CONNECTION_LOST,
@@ -163,6 +165,7 @@ REFINE_SCHEMA_STRICT = _strict(PATTERN_REFINE_SCHEMA)
 SUGGEST_SCHEMA_STRICT = _strict(PATTERN_SUGGEST_SCHEMA)
 LINK_SCHEMA_STRICT = _strict(PATTERN_LINK_SCHEMA)
 EXERCISES_SCHEMA_STRICT = _strict(PATTERN_EXERCISES_SCHEMA)
+DISPUTE_SCHEMA_STRICT = _strict(DISPUTE_SCHEMA)
 
 
 # ------------------------------------------------------------------ blocks
@@ -527,12 +530,12 @@ class AnthropicProvider:
 
     def _omj_content(
         self,
-        prompt_text: str,
+        opening: str,
         task_pdf_path: Path,
         solution_pdf_path: Optional[Path],
         image_paths: list[Path],
-        task_number: int,
         solution_text: Optional[str],
+        closing: tuple[str, ...] = (CLOSING_LINE,),
     ) -> list:
         """Blocks in Gemini's order.
 
@@ -540,18 +543,11 @@ class AnthropicProvider:
         text, so a cache entry would rarely be hit while every miss would pay
         the 1.25x cache-write rate on the PDFs.
         """
-        head = [
-            _text_block(
-                ai_requests.omj_grading_text(
-                    prompt_text, task_number, solution_pdf_path is not None, len(image_paths), bool(solution_text)
-                )
-            ),
-            _pdf_block(task_pdf_path),
-        ]
+        head = [_text_block(opening), _pdf_block(task_pdf_path)]
         if solution_pdf_path is not None:
             head.append(_pdf_block(solution_pdf_path))
         tail = [_text_block(solution_text_block(solution_text))] if solution_text else []
-        tail.append(_text_block(CLOSING_LINE))
+        tail += [_text_block(line) for line in closing]
         photos = _photo_blocks(image_paths, sum(_block_size(b) for b in head + tail))
         return head + photos + tail
 
@@ -591,13 +587,15 @@ class AnthropicProvider:
         )
         try:
             has_solution_pdf = bool(solution_pdf_path and solution_pdf_path.exists())
+            opening = ai_requests.omj_grading_text(
+                build_prompt(etap), task_number, has_solution_pdf, len(image_paths), bool(solution_text)
+            )
             content = await asyncio.to_thread(
                 self._omj_content,
-                build_prompt(etap),
+                opening,
                 task_pdf_path,
                 solution_pdf_path if has_solution_pdf else None,
                 image_paths,
-                task_number,
                 solution_text,
             )
             # No upload step: the request is about to be sent
@@ -646,14 +644,16 @@ class AnthropicProvider:
     # ------------------------------------------------------ private grading
 
     def _private_content(
-        self, task_title: str, task_content: str, image_paths: list[Path], solution_text: Optional[str]
+        self,
+        opening: str,
+        image_paths: list[Path],
+        solution_text: Optional[str],
+        closing: tuple[str, ...] = (CLOSING_LINE,),
     ) -> list:
-        head = _text_block(
-            ai_requests.private_grading_text(task_title, task_content, len(image_paths), bool(solution_text))
-        )
+        head = _text_block(opening)
         labels = [_text_block(ai_requests.photo_label(index)) for index in range(1, len(image_paths) + 1)]
         tail = [_text_block(solution_text_block(solution_text))] if solution_text else []
-        tail.append(_text_block(CLOSING_LINE))
+        tail += [_text_block(line) for line in closing]
         photos = _photo_blocks(image_paths, sum(_block_size(b) for b in [head, *labels, *tail]))
         blocks = [head]
         for label, photo in zip(labels, photos):
@@ -677,9 +677,10 @@ class AnthropicProvider:
             f"total_image_size={_image_bytes_kb(image_paths):.1f}KB"
         )
         try:
-            content = await asyncio.to_thread(
-                self._private_content, task_title, task_content, image_paths, solution_text
+            opening = ai_requests.private_grading_text(
+                task_title, task_content, len(image_paths), bool(solution_text)
             )
+            content = await asyncio.to_thread(self._private_content, opening, image_paths, solution_text)
             await _notify(on_upload_complete)
 
             # Private tasks are graded on the etap2 ladder (0, 2, 5, 6)
@@ -690,6 +691,37 @@ class AnthropicProvider:
             raise
         except Exception as e:
             raise self._friendly_error(e, "Claude Private Stream", start_time)
+
+    # ------------------------------------------------------ disputed grades
+
+    async def review_grade(self, review: ai_requests.GradeReview) -> DisputeResult:
+        """Second look at a grade: the grading's own blocks and effort, another prompt and schema."""
+        started = time.time()
+        logger.info(
+            f"[Claude Dispute] model={self._model_name}, etap={review.ladder}, images={len(review.image_paths)}, "
+            f"text_chars={len(review.solution_text or '')}, message_chars={len(review.message)}"
+        )
+        try:
+            opening = ai_requests.review_opening_text(review)
+            closing = (ai_requests.review_tail_text(review), ai_requests.DISPUTE_CLOSING_LINE)
+            if review.etap is None:
+                args = (self._private_content, opening, review.image_paths, review.solution_text, closing)
+            else:
+                args = (
+                    self._omj_content, opening, review.task_pdf_path, review.solution_pdf_path,
+                    review.image_paths, review.solution_text, closing,
+                )
+            content = await asyncio.to_thread(*args)
+            kwargs = self._request(content, DISPUTE_SCHEMA_STRICT, settings.anthropic_effort, grading=True)
+            thinking, final, api_time, request_id = await self._stream(kwargs)
+            text = self._checked_text(final, request_id, grading=False)
+            meta = {**self._usage_meta(final, started), "api_time": round(api_time, 2)}
+            self._log_response("Claude Dispute", meta, final, request_id, thinking, text)
+            return parse_dispute_response(text, review.ladder, review.score, meta)
+        except AIProviderError:
+            raise
+        except Exception as e:
+            raise self._friendly_error(e, "Claude Dispute", started)
 
     # ------------------------------------------------- aux (non-streaming)
 

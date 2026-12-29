@@ -5,6 +5,7 @@ import { Button, Stack } from "@mui/material";
 
 const LINKS = [
   { href: "/admin/submissions", label: "Zgłoszenia" },
+  { href: "/admin/disputes", label: "Odwołania" },
   { href: "/admin/settings", label: "Ustawienia AI" },
 ] as const;
 

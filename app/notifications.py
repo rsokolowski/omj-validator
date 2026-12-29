@@ -11,7 +11,8 @@ agreement). Our users are children, so nothing sent there may be personal data
 the moment one student submits, can be matched back to a row in our database.
 Submissions are therefore reported only as counts per DIGEST window (how many
 started, were graded, failed - and failure categories), sent at the end of the
-window. Operational alerts (AI failover, spend limit) carry no user data at all.
+window. Grade changes waiting for an admin are a count in the same digest, never
+a message of their own. Operational alerts (AI failover, spend limit) carry no user data at all.
 Whoever needs details looks them up in the admin panel, where access is
 authenticated and logged.
 """
@@ -44,6 +45,11 @@ def record_completed() -> None:
     _digest["completed"] += 1
 
 
+def record_grade_change_waiting() -> None:
+    """A disputed grade got a higher proposal that an admin has to approve."""
+    _digest["grade_changes"] += 1
+
+
 def record_failed(error: BaseException) -> None:
     _digest["failed"] += 1
     _failures[error_category(error)] += 1
@@ -54,10 +60,15 @@ def take_digest_message() -> str | None:
     if not _digest:
         return None
     started, completed, failed = _digest["started"], _digest["completed"], _digest["failed"]
-    lines = [
-        f"📊 Last {DIGEST_MINUTES} min: {started} started, {completed} graded, {failed} failed"
-    ]
+    grade_changes = _digest["grade_changes"]
+    lines = []
+    if started or completed or failed:
+        lines.append(f"📊 Last {DIGEST_MINUTES} min: {started} started, {completed} graded, {failed} failed")
     lines += [f"  {count}× {category}" for category, count in _failures.most_common()]
+    if grade_changes:
+        lines.append(
+            f"⚖️ {grade_changes} grade change{'s' if grade_changes > 1 else ''} waiting for you (admin panel)"
+        )
     _digest.clear()
     _failures.clear()
     return "\n".join(lines)

@@ -46,6 +46,9 @@ export const SUBMISSION_TEXT_MAX_CHARS = 20000;
 // counter shows) - mirrors SUBMISSION_TEXT_MIN_CHARS in app/uploads.py
 export const SUBMISSION_TEXT_MIN_CHARS = 30;
 
+// "Nie zgadzam się z oceną": mirrors DISPUTE_MESSAGE_MAX in app/models.py
+export const DISPUTE_MESSAGE_MAX = 500;
+
 export const ALLOWED_FILE_TYPES = [
   "image/jpeg",
   "image/png",

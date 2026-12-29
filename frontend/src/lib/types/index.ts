@@ -63,6 +63,54 @@ export interface Submission {
   score: number | null;
   feedback: string | null;
   error_message?: string;
+  dispute_state?: DisputeState | null;
+}
+
+/** A disputed grade in the history lists; null when nothing is pending or decided */
+export type DisputeState = "waiting" | "approved" | "rejected";
+
+export interface DisputeMessage {
+  id: number;
+  message: string;
+  answer: string | null;
+  /** failed = no answer came, the message does not count */
+  status: "checking" | "answered" | "failed" | DisputeState;
+  score_before: number;
+  proposed_score: number | null;
+  created_at: string;
+}
+
+/** GET/POST /api/submissions/{id}/dispute */
+export interface DisputeView {
+  submission_id: string;
+  score: number | null;
+  max_score: number;
+  messages: DisputeMessage[];
+  messages_left: number;
+  can_send: boolean;
+  dispute_state: DisputeState | null;
+}
+
+/** GET /api/admin/disputes */
+export interface AdminDispute extends DisputeMessage {
+  decided_at: string | null;
+  history: DisputeMessage[];
+  submission: {
+    id: string;
+    year: string | null;
+    etap: string | null;
+    task_number: number | null;
+    private_task_id: string | null;
+    task_title: string | null;
+    user_label: string | null;
+    timestamp: string;
+    images: string[];
+    solution_text: string | null;
+    score: number | null;
+    max_score: number;
+    feedback: string | null;
+    issue_type: IssueType;
+  };
 }
 
 export interface SubmitResponse {
@@ -323,6 +371,7 @@ export interface UserSubmissionListItem {
   error_message?: string | null;
   images: string[];
   solution_text?: string | null;
+  dispute_state?: DisputeState | null;
 }
 
 export interface UserSubmissionsResponse {

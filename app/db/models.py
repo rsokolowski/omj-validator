@@ -30,6 +30,7 @@ from sqlalchemy import (
     Boolean,
     false as sa_false,
     func,
+    text,
 )
 from sqlalchemy.orm import relationship
 
@@ -309,6 +310,10 @@ class SubmissionDB(Base):
     # Relationships
     user = relationship("UserDB", back_populates="submissions")
     private_task = relationship("PrivateTaskDB", back_populates="submissions")
+    disputes = relationship(
+        "GradeDisputeDB", back_populates="submission", cascade="all, delete-orphan",
+        order_by="GradeDisputeDB.id",
+    )
 
     # Indexes for common queries
     __table_args__ = (
@@ -411,6 +416,43 @@ class PrivateTaskDB(Base):
 
     def __repr__(self) -> str:
         return f"<PrivateTask {self.id}>"
+
+
+class GradeDisputeDB(Base):
+    """One message of a student who disagrees with a grade, and the answer to it.
+
+    status: checking (the model is looking) -> answered (the grade stays) or
+    waiting (a higher score is proposed) -> approved / rejected by an admin;
+    failed = no answer came, the message does not count.
+    """
+
+    __tablename__ = "grade_disputes"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    submission_id = Column(
+        String(8), ForeignKey("submissions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    message = Column(Text, nullable=False)
+    answer = Column(Text, nullable=True)
+    status = Column(String(10), nullable=False, default="checking")
+    score_before = Column(SmallInteger, nullable=False)
+    proposed_score = Column(SmallInteger, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=utc_now)
+    decided_at = Column(DateTime, nullable=True)
+    decided_by = Column(String(255), nullable=True)  # admin e-mail
+
+    submission = relationship("SubmissionDB", back_populates="disputes")
+
+    __table_args__ = (
+        # At most one message being checked or waiting for the admin per grade
+        Index(
+            "uq_grade_disputes_open",
+            "submission_id",
+            unique=True,
+            postgresql_where=text("status IN ('checking', 'waiting')"),
+            sqlite_where=text("status IN ('checking', 'waiting')"),
+        ),
+    )
 
 
 class AIUsageDB(Base):

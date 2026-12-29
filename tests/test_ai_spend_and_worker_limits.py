@@ -16,6 +16,7 @@ from app.ai.factory import AISpendLimitError, AIUnavailableError
 from app.ai.failover import FailoverProvider, breaker, restart_hook
 from app.config import settings
 from app.db.models import AIUsageDB, SubmissionDB, SubmissionStatus, UserDB
+from app.disputes.service import KIND_DISPUTE
 from app.db.repositories import QUOTA_RELEASED_KEY, SUBMISSION_TIMEOUT_SECONDS, SubmissionRepository
 from app.db.session import Base
 from app.models import SubmissionResult
@@ -88,6 +89,18 @@ def test_unrecorded_calls_count_at_the_active_models_estimate(session_factory):
     db.commit()
     expected = spend.estimated_call_cost("gemini", "gemini-3.8-flash", grading=True) + 2 * spend.estimated_call_cost("gemini", "gemini-3.8-flash", grading=False)
     assert spend.spent_last_24h(db) == pytest.approx(expected)
+
+
+def test_a_dispute_in_flight_counts_as_a_grading_while_it_can_be_queued(session_factory):
+    assert spend.GRADE_SIZED_KINDS == (KIND_DISPUTE,)
+    db = session_factory()
+    queued = spend.aux_in_flight_seconds() + 30  # an aux call this old counts nothing
+    usage(db, age_hours=queued / 3600, kind=KIND_DISPUTE)
+    usage(db, age_hours=queued / 3600)
+    db.commit()
+    assert spend.spent_last_24h(db) == pytest.approx(
+        spend.estimated_call_cost("gemini", "gemini-3.8-flash", grading=True)
+    )
 
 
 @pytest.mark.parametrize("model, expected", [

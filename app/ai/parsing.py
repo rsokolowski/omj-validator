@@ -249,6 +249,15 @@ def _extract_json_from_text(text: str) -> Optional[dict]:
     return None
 
 
+# How the feedback starts when the model's answer could not be read. Such a
+# grading is stored as completed with 0 points.
+UNREADABLE_FEEDBACK = ("Nie udało się przetworzyć odpowiedzi", "Błąd parsowania odpowiedzi", "Błąd przetwarzania")
+
+
+def is_unreadable_feedback(feedback: Optional[str]) -> bool:
+    return (feedback or "").startswith(UNREADABLE_FEEDBACK)
+
+
 def parse_ai_response(
     response_text: str, provider_name: str = "", etap: str = "etap2"
 ) -> SubmissionResult:
@@ -288,7 +297,7 @@ def parse_ai_response(
             provider_suffix = f" {provider_name}" if provider_name else ""
             return SubmissionResult(
                 score=0,
-                feedback=f"Nie udało się przetworzyć odpowiedzi{provider_suffix}. Spróbuj ponownie.",
+                feedback=f"{UNREADABLE_FEEDBACK[0]}{provider_suffix}. Spróbuj ponownie.",
                 issue_type=IssueType.NONE,
                 abuse_score=0,
             )
@@ -351,7 +360,7 @@ def parse_ai_response(
         provider_suffix = f" {provider_name}" if provider_name else ""
         return SubmissionResult(
             score=0,
-            feedback=f"Błąd parsowania odpowiedzi{provider_suffix}. Spróbuj ponownie.",
+            feedback=f"{UNREADABLE_FEEDBACK[1]}{provider_suffix}. Spróbuj ponownie.",
             issue_type=IssueType.NONE,
             abuse_score=0,
         )
@@ -360,7 +369,7 @@ def parse_ai_response(
         provider_suffix = f" {provider_name}" if provider_name else ""
         return SubmissionResult(
             score=0,
-            feedback=f"Błąd przetwarzania{provider_suffix}: {str(e)}",
+            feedback=f"{UNREADABLE_FEEDBACK[2]}{provider_suffix}: {str(e)}",
             issue_type=IssueType.NONE,
             abuse_score=0,
         )

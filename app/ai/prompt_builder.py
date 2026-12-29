@@ -41,6 +41,7 @@ PRIVATE_PROMPT_FILES = {
     "pattern_suggest": "pattern_suggest.txt",
     "pattern_link": "pattern_link.txt",
     "pattern_exercises": "pattern_exercises.txt",
+    "dispute_review": "dispute_review.txt",
 }
 
 # Typed solution block. The tags fence student data inside the prompt; the
@@ -248,6 +249,21 @@ def build_private_scoring_prompt() -> str:
     scoring = _load_prompt_file(prompts_dir / PRIVATE_SCORING_PROMPT_FILE)
     abuse = _load_prompt_file(prompts_dir / ABUSE_PROMPT_FILE)
     return f"{base}\n\n{scoring}\n\n{abuse}"
+
+
+def build_dispute_prompt(etap: Optional[str]) -> str:
+    """Prompt for a second look at a grade: base -> the same scoring criteria -> dispute rules.
+
+    ``etap`` None = a private task. The abuse prompt is left out: it carries
+    the grading JSON format, and the dispute prompt has its own rules for it.
+    """
+    prompts_dir = settings.prompts_dir
+    scoring_file = PRIVATE_SCORING_PROMPT_FILE if etap is None else (
+        SCORING_PROMPT_FILES.get(etap) or SCORING_PROMPT_FILES["etap2"]
+    )
+    base = _load_prompt_file(prompts_dir / BASE_PROMPT_FILE)
+    scoring = _load_prompt_file(prompts_dir / scoring_file)
+    return f"{base}\n\n{scoring}\n\n{load_private_prompt('dispute_review')}"
 
 
 def load_private_prompt(name: str) -> str:

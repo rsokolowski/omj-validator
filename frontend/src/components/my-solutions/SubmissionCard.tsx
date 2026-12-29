@@ -18,11 +18,13 @@ import ErrorOutlineIcon from "@mui/icons-material/ErrorOutline";
 import HourglassEmptyIcon from "@mui/icons-material/HourglassEmpty";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import Link from "next/link";
-import { UserSubmissionListItem } from "@/lib/types";
+import { DisputeView, UserSubmissionListItem } from "@/lib/types";
 import { ETAP_NAMES, CATEGORY_NAMES } from "@/lib/utils/constants";
 import { formatDate } from "@/lib/utils/dates";
 import { MathContent } from "@/components/ui/MathContent";
 import { SolutionTextBlock } from "@/components/task/SolutionTextBlock";
+import { DisputeStateChip } from "@/components/task/DisputeStateChip";
+import { GradeDispute } from "@/components/task/GradeDispute";
 
 interface SubmissionCardProps {
   submission: UserSubmissionListItem;
@@ -35,8 +37,17 @@ function getScoreColor(score: number, maxScore: number) {
   return { bg: "#fee2e2", color: "#991b1b", border: "#fca5a5" };
 }
 
-export function SubmissionCard({ submission }: SubmissionCardProps) {
+export function SubmissionCard({ submission: loaded }: SubmissionCardProps) {
   const [isExpanded, setIsExpanded] = useState(false);
+  // The dispute panel may know a newer score than the list was loaded with
+  const [dispute, setDispute] = useState<DisputeView | null>(null);
+  const [lastLoaded, setLastLoaded] = useState(loaded);
+  if (lastLoaded !== loaded) {
+    // Reloaded: the list is the newer one now
+    setLastLoaded(loaded);
+    setDispute(null);
+  }
+  const submission = dispute ? { ...loaded, score: dispute.score, dispute_state: dispute.dispute_state } : loaded;
   const panelId = `rozwiazanie-panel-${submission.id}`;
 
   const renderStatusChip = () => {
@@ -214,6 +225,7 @@ export function SubmissionCard({ submission }: SubmissionCardProps) {
 
           {/* Right side: Status + Expand */}
           <Stack direction="row" spacing={1.5} alignItems="center">
+            <DisputeStateChip state={submission.dispute_state} />
             {renderStatusChip()}
             {/* Przycisk zawiera samą ikonę (MUI nadaje jej aria-hidden), więc
                 bez aria-label jego nazwa dostępna byłaby pusta, a na liście
@@ -285,6 +297,9 @@ export function SubmissionCard({ submission }: SubmissionCardProps) {
             </Box>
           )}
           {submission.solution_text && <SolutionTextBlock text={submission.solution_text} />}
+          {isExpanded && submission.status === "completed" && (
+            <GradeDispute submissionId={submission.id} onView={setDispute} />
+          )}
         </Box>
       </Collapse>
     </Box>

@@ -23,6 +23,7 @@ pytest.importorskip("google.genai")
 from app.ai.factory import AIProviderError  # noqa: E402
 from app.ai import prompt_builder  # noqa: E402
 from app.ai.prompt_builder import build_prompt  # noqa: E402
+from app.ai.requests import GradeReview  # noqa: E402
 from app.ai.providers import gemini as gemini_module  # noqa: E402
 from app.ai.providers.gemini import GeminiProvider  # noqa: E402
 
@@ -142,6 +143,29 @@ def build_snapshot(monkeypatch) -> dict[str, list[str]]:
 
     _call(p.extract_private_tasks(photos))
     out["extract_private_tasks"] = captured.pop()
+
+    # Disputed grades: a private task with photos, then an OMJ task
+    private_review = GradeReview(
+        score=2, max_score=6, feedback="ocena", message="gdzie błąd?", task_title="T", task_content="C",
+        image_paths=photos, solution_text="txt",
+    )
+    _call(p.review_grade(private_review))
+    out["dispute_private"] = captured.pop()
+
+    async def fake_upload(task_pdf, solution_pdf, image_paths):
+        return ["TASK", "SOL", *["IMG" for _ in image_paths]], True
+
+    async def fake_cleanup(files, skip_cached=True):
+        return None
+
+    monkeypatch.setattr(p, "_upload_files", fake_upload)
+    monkeypatch.setattr(p, "_cleanup_files", fake_cleanup)
+    _call(p.review_grade(GradeReview(
+        score=5, max_score=6, feedback="ocena", message="jest w linijce 2", etap="etap2", task_number=3,
+        task_pdf_path=Path("t.pdf"), solution_pdf_path=Path("s.pdf"), image_paths=photos,
+        history=[{"message": "czemu 5?", "answer": "bo krok"}],
+    )))
+    out["dispute_omj"] = captured.pop()
 
     assert not captured
     return out
