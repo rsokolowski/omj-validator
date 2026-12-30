@@ -763,9 +763,10 @@ class PushSubscriptionDB(Base):
     """One device that accepts Web Push reminders (app/push).
 
     ``endpoint`` is the push service URL the browser gave us (Apple, FCM,
-    Mozilla, Microsoft - checked on the way in); ``p256dh`` and ``auth`` encrypt
-    the payload for that device only. Deleted on "Wyłącz", with the account,
-    and when the push service answers 404/410.
+    Mozilla, Microsoft - checked on the way in and before every send); ``p256dh``
+    and ``auth`` encrypt the payload for that device only. Deleted on "Wyłącz",
+    with the account, when the push service answers 404/410 and when the
+    endpoint no longer passes the check.
     """
 
     __tablename__ = "push_subscriptions"

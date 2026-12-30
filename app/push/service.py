@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from urllib3.util import parse_url
 
 from ..config import settings
 from ..db.models import PatternDB, PushSubscriptionDB, ReminderSettingsDB, UserDB, UserStatus, utc_now
@@ -57,6 +58,9 @@ _PUSH_HOSTS = {
 }
 _PUSH_HOST_SUFFIXES = (".push.apple.com", ".notify.windows.com")
 _ENDPOINT_MAX_CHARS = 1024
+_HOST_RE = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)+")
+# Whitespace, control characters and backslashes: URL parsers disagree about them
+_AMBIGUOUS_RE = re.compile(r"[\s\x00-\x1f\x7f\\]")
 _KEY_RE = re.compile(r"^[A-Za-z0-9_-]+={0,2}$")
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
@@ -66,16 +70,22 @@ def enabled() -> bool:
 
 
 def valid_endpoint(endpoint: str) -> bool:
-    """https on a known push service, nothing else (the server POSTs there)."""
-    if not endpoint or len(endpoint) > _ENDPOINT_MAX_CHARS:
+    """https on a known push service, nothing else (the server POSTs there).
+
+    The host must read the same to urllib3, whose parser requests sends with.
+    """
+    if not endpoint or len(endpoint) > _ENDPOINT_MAX_CHARS or _AMBIGUOUS_RE.search(endpoint):
         return False
     try:
         parts = urlsplit(endpoint)
         port = parts.port
-    except ValueError:
+        sent_to = (parse_url(endpoint).host or "").lower()
+    except ValueError:  # urllib3's LocationParseError is one too
         return False
     host = (parts.hostname or "").lower()
     if parts.scheme != "https" or parts.username or parts.password or port not in (None, 443):
+        return False
+    if host != sent_to or not _HOST_RE.fullmatch(host):
         return False
     return host in _PUSH_HOSTS or host.endswith(_PUSH_HOST_SUFFIXES)
 
@@ -173,6 +183,11 @@ def send(subscription: PushSubscriptionDB, payload: dict) -> str:
     """POST one encrypted message to the device's push service (blocking)."""
     from pywebpush import WebPushException, webpush
 
+    if not valid_endpoint(subscription.endpoint):
+        # Saved before the check got stricter: no push service is behind it
+        logger.warning("Web push skipped: the saved endpoint is not allowed")
+        return GONE
+
     session = _no_redirect_session()
     try:
         webpush(
@@ -206,7 +221,7 @@ Sender = Callable[[PushSubscriptionDB, dict], str]
 
 
 def deliver(db: Session, subscriptions: list[PushSubscriptionDB], payload: dict, sender: Sender) -> dict:
-    """Send to every device; forget the ones the push service says are gone."""
+    """Send to every device; forget those that are gone or whose endpoint is not allowed."""
     counts = {OK: 0, GONE: 0, FAILED: 0}
     for subscription in subscriptions:
         result = sender(subscription, payload)

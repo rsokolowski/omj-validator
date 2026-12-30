@@ -94,6 +94,18 @@ class TestDecisions:
         ("https://fcm.googleapis.com.evil.example/x", False),
         ("https://localhost/x", False),
         ("https://169.254.169.254/latest", False),
+        # Read as an allowed host by urlsplit, as another one by the library that sends
+        ("https://evil.example\\.push.apple.com/x", False),
+        ("https://127.0.0.1\\.push.apple.com/x", False),
+        ("https://evil.example\\@web.push.apple.com/x", False),
+        ("https://web.push.\tapple.com/x", False),
+        (" https://web.push.apple.com/x", False),
+        ("https://web.push.apple.com/x\n", False),
+        ("https://evil.example%2f.push.apple.com/x", False),
+        ("https://.push.apple.com/x", False),
+        ("https://\uff57eb.push.apple.com/x", False),
+        ("https://WEB.push.apple.com/x", True),
+        ("https://web.push.apple.com:443/x", True),
         ("https://fcm.googleapis.com/" + "x" * 1100, False),
         ("", False),
     ])
@@ -118,6 +130,26 @@ class TestDecisions:
         assert service.should_run(at(SATURDAY, 10, 0), *args)
         assert not service.should_run(at(SATURDAY, 9, 59), *args)
         assert not service.should_run(at(TUESDAY, 17, 0), "16:30", "10:00", TUESDAY)
+
+
+class TestSend:
+    @pytest.fixture
+    def posted(self, monkeypatch, vapid):
+        calls = []
+        monkeypatch.setattr("pywebpush.webpush", lambda **kw: calls.append(kw["subscription_info"]["endpoint"]))
+        return calls
+
+    def test_posts_to_the_push_service(self, db, posted):
+        add_device(db)
+        assert service.send(db.query(PushSubscriptionDB).one(), service.TEST_PAYLOAD) == service.OK
+        assert posted == [APPLE]
+
+    def test_a_saved_address_that_is_not_allowed_is_forgotten_unsent(self, db, posted):
+        """Saved before the check got stricter."""
+        add_device(db, endpoint="https://evil.example\\.push.apple.com/x")
+        counts = service.deliver(db, db.query(PushSubscriptionDB).all(), service.TEST_PAYLOAD, service.send)
+        assert posted == [] and counts[service.GONE] == 1
+        assert db.query(PushSubscriptionDB).count() == 0
 
 
 class TestDailyRun:
