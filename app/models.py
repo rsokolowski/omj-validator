@@ -583,6 +583,7 @@ class ExercisesResult(BaseModel):
 # Disputed grades ("Nie zgadzam się z oceną"); mirrored in frontend constants.ts
 DISPUTE_MESSAGE_MAX = 500
 DISPUTE_ANSWER_MAX = 2500
+DISPUTE_NOTE_MAX = 1000  # what an admin adds to a decision
 
 
 class DisputeResult(BaseModel):
@@ -600,6 +601,8 @@ class DisputeRequest(BaseModel):
 
 class DisputeDecisionRequest(BaseModel):
     score: Optional[int]  # the new, higher score; null keeps the grade
+    # Shown to the student with the decision; exact cap after normalising
+    note: Optional[str] = Field(default=None, max_length=4 * DISPUTE_NOTE_MAX)
 
 
 class PatternDraft(BaseModel):

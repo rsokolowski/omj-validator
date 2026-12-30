@@ -79,6 +79,8 @@ export interface DisputeMessage {
   new_score: number | null;
   /** A person decided, not the model */
   by_person: boolean;
+  /** What that person wrote to the student, if anything */
+  note: string | null;
   created_at: string;
 }
 

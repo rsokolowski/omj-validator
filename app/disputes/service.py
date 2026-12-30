@@ -6,12 +6,13 @@ the model call as an in-process task (production: one worker), because a
 second look takes as long as a grading; the page polls view(). A higher score
 from the model (it can never lower one, app/ai/dispute_parsing.py) applies at
 once. When it keeps a grade it has already kept for this student, the message
-waits for an admin, who sets the score or keeps it in decide().
+waits for an admin, who sets the score or keeps it in decide(), with or without
+a note to the student.
 
 The same rule as in OMJ appeals: only the submitted work counts. The prompt
 (prompts/dispute_review.txt) tells the grader so.
 
-Logs carry ids, statuses and sizes, never the message or the answer.
+Logs carry ids, statuses and sizes, never the message, the answer or the note.
 """
 
 import asyncio
@@ -32,7 +33,7 @@ from ..db.models import AIUsageDB, GradeDisputeDB, IssueType, SubmissionDB, Subm
 from ..db.private_tasks import AIUsageRepository
 from ..db.repositories import ensure_utc
 from ..db.session import SessionLocal
-from ..models import DISPUTE_MESSAGE_MAX, DisputeResult
+from ..models import DISPUTE_MESSAGE_MAX, DISPUTE_NOTE_MAX, DisputeResult
 from ..notifications import record_dispute_waiting
 from ..private_tasks.service import record_failed_call, reserve_ai_calls
 from ..scoring import get_max_score
@@ -74,6 +75,7 @@ FLAGGED_WAITING_ANSWER = "Praca została sprawdzona jeszcze raz. Program nie zmi
 PERSON_RAISED_FEEDBACK = "Pracę sprawdził człowiek i zmienił ocenę."
 TOO_SHORT = "Napisz, z czym się nie zgadzasz."
 TOO_LONG = f"Wiadomość jest za długa (maksymalnie {DISPUTE_MESSAGE_MAX} znaków)."
+NOTE_TOO_LONG = f"Wiadomość dla ucznia jest za długa (maksymalnie {DISPUTE_NOTE_MAX} znaków)."
 
 session_factory = SessionLocal  # tests replace it
 _background: set[asyncio.Task] = set()
@@ -185,6 +187,7 @@ def serialize_message(row: GradeDisputeDB) -> dict:
         "score_before": row.score_before,
         "new_score": row.proposed_score,
         "by_person": row.decided_at is not None,
+        "note": row.decision_note,
         "created_at": ensure_utc(row.created_at).isoformat(),
     }
 
@@ -481,12 +484,18 @@ def graded_feedback(row: GradeDisputeDB) -> Optional[str]:
     return row.submission.feedback
 
 
-def decide(db: Session, dispute_id: int, score: Optional[int], admin_email: Optional[str]) -> GradeDisputeDB:
+def decide(
+    db: Session, dispute_id: int, score: Optional[int], raw_note: Optional[str], admin_email: Optional[str]
+) -> GradeDisputeDB:
     """Apply an admin's click: a higher ``score``, or None to keep the grade.
 
-    404 for an unknown id, 409 when it is not waiting any more, 422 for a score
-    that is not higher or not on the stage's ladder.
+    ``raw_note``: what the student reads next to the decision; blank means none.
+    404 for an unknown id, 409 when it is not waiting any more, 422 for a note
+    that is too long or a score that is not higher or not on the stage's ladder.
     """
+    note = normalize_solution_text(raw_note)
+    if note and len(note) > DISPUTE_NOTE_MAX:
+        raise HTTPException(status_code=422, detail=NOTE_TOO_LONG)
     row = db.query(GradeDisputeDB).filter(GradeDisputeDB.id == dispute_id).with_for_update().first()
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Nie znaleziono prośby")
@@ -502,6 +511,7 @@ def decide(db: Session, dispute_id: int, score: Optional[int], admin_email: Opti
     row.status = APPROVED if score is not None else REJECTED
     row.decided_at = _now()
     row.decided_by = admin_email
+    row.decision_note = note
     db.commit()
-    logger.info(f"[Dispute {row.id}] {row.status} for submission {row.submission_id}")
+    logger.info(f"[Dispute {row.id}] {row.status} for submission {row.submission_id}, note_chars={len(note or '')}")
     return row

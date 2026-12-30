@@ -22,7 +22,7 @@ from app.db.models import (
     UserDB,
 )
 from app.disputes import service
-from app.models import DisputeResult
+from app.models import DISPUTE_NOTE_MAX, DisputeResult
 from app.notifications import take_digest_message
 from app.retention import erase_user_data
 
@@ -119,9 +119,10 @@ def admin(app, monkeypatch, db):
     return app
 
 
-def decide(app, dispute_id, score):
+def decide(app, dispute_id, score, **extra):
     """score None keeps the grade."""
-    return asyncio.run(call(app, "POST", f"/api/admin/disputes/{dispute_id}/decision", json={"score": score}))
+    body = {"score": score, **extra}
+    return asyncio.run(call(app, "POST", f"/api/admin/disputes/{dispute_id}/decision", json=body))
 
 
 # --------------------------------------------------------------------- student
@@ -484,6 +485,45 @@ def test_admin_keeps_the_grade_and_the_dispute_is_closed(admin, db, spawned, mon
     body = get(admin).json()
     last = body["messages"][-1]
     assert body["score"] == 5 and last["status"] == "rejected" and last["by_person"] and body["can_send"] is False
+
+
+@pytest.mark.parametrize("score", [None, 6])
+def test_the_student_gets_the_note_of_the_person_who_decided(admin, db, spawned, monkeypatch, score):
+    dispute_id = waiting(admin, db, spawned, monkeypatch)
+    assert decide(admin, dispute_id, score, note="  Pierwsza część jest dobra.\r\nDopisz przykład. ").status_code == 200
+    first, last = get(admin).json()["messages"]
+    assert last["note"] == "Pierwsza część jest dobra.\nDopisz przykład."
+    assert last["answer"] == "Ocena zostaje." and first["note"] is None
+    # The comment of the grade itself stays the grader's
+    assert db.get(SubmissionDB, SUB).feedback == "Brakuje kroku."
+    latest = asyncio.run(call(admin, "GET", "/api/admin/disputes?waiting=false")).json()["disputes"]
+    assert latest[0]["note"] == last["note"]
+
+
+@pytest.mark.parametrize("extra", [{}, {"note": None}, {"note": " \n "}])
+def test_a_decision_needs_no_note(admin, db, spawned, monkeypatch, extra):
+    dispute_id = waiting(admin, db, spawned, monkeypatch)
+    assert decide(admin, dispute_id, None, **extra).json()["status"] == "rejected"
+    assert get(admin).json()["messages"][-1]["note"] is None
+
+
+@pytest.mark.parametrize("length, code", [(DISPUTE_NOTE_MAX, 200), (DISPUTE_NOTE_MAX + 1, 422)])
+def test_a_note_that_is_too_long_decides_nothing(admin, db, spawned, monkeypatch, length, code):
+    dispute_id = waiting(admin, db, spawned, monkeypatch)
+    response = decide(admin, dispute_id, 6, note="ż" * length)
+    assert response.status_code == code
+    db.expire_all()
+    assert db.get(SubmissionDB, SUB).score == (6 if code == 200 else 5)
+    if code == 422:
+        assert response.json()["detail"] == service.NOTE_TOO_LONG
+        assert get(admin).json()["dispute_state"] == "waiting"
+
+
+def test_the_note_is_not_logged(admin, db, spawned, monkeypatch, caplog):
+    dispute_id = waiting(admin, db, spawned, monkeypatch)
+    with caplog.at_level("DEBUG"):
+        decide(admin, dispute_id, None, note="Tajna uwaga")
+    assert f"[Dispute {dispute_id}] rejected" in caplog.text and "Tajna uwaga" not in caplog.text
 
 
 @pytest.mark.parametrize("etap, score, wrong", [("etap2", 5, 5), ("etap2", 5, 2), ("etap2", 2, 4), ("etap1", 1, 6)])

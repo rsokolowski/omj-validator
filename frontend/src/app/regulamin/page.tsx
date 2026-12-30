@@ -417,7 +417,8 @@ export default function RegulaminPage() {
             <li>przyznana liczba punktów i treść informacji zwrotnej,</li>
             <li>
               jeśli nie zgadzasz się z oceną: Twoje wiadomości o niej, odpowiedzi
-              programu i decyzja, czy ocena się zmienia,
+              programu i decyzja, czy ocena się zmienia, a jeśli podjął ją
+              człowiek &ndash; także jego wiadomość do Ciebie,
             </li>
             <li>
               dane techniczne o przebiegu analizy (nazwa użytego modelu, czas,

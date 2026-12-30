@@ -113,7 +113,8 @@ One message of a student who disagrees with a grade ("Nie zgadzam się z oceną"
 the model's answer and, if it came to that, the admin's decision. `status`:
 checking -> approved (the model raised the grade) | answered (it stays) |
 waiting (it stays again) -> approved | rejected by an admin (`decided_at` set);
-failed does not count. `proposed_score`: the new score. At most one checking /
+failed does not count. `proposed_score`: the new score. `decision_note`: the
+admin's optional words to the student (migration 016). At most one checking /
 waiting row per submission (partial unique index `uq_grade_disputes_open`).
 Deleted with the submission.
 

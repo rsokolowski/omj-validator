@@ -48,6 +48,8 @@ export const SUBMISSION_TEXT_MIN_CHARS = 30;
 
 // "Nie zgadzam się z oceną": mirrors DISPUTE_MESSAGE_MAX in app/models.py
 export const DISPUTE_MESSAGE_MAX = 500;
+// The admin's note with a decision: mirrors DISPUTE_NOTE_MAX in app/models.py
+export const DISPUTE_NOTE_MAX = 1000;
 
 export const ALLOWED_FILE_TYPES = [
   "image/jpeg",

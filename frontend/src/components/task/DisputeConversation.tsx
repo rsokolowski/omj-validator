@@ -82,6 +82,11 @@ export function DisputeConversation({ messages, student = "Ty" }: { messages: Di
                 {result.text}
               </Typography>
             )}
+            {m.note && (
+              <Bubble who="Osoba sprawdzająca">
+                <MathContent content={m.note} />
+              </Bubble>
+            )}
           </Box>
         );
       })}

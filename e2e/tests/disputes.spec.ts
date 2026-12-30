@@ -27,11 +27,15 @@ test.describe('Disputed grades', () => {
   async function submit(page: Page) {
     await page.goto('/task/2024/etap2/3');
     await page.waitForLoadState('networkidle');
+    const history = page.getByRole('heading', { name: /Historia rozwiązań/ });
+    const before = (await history.count()) ? Number((await history.innerText()).match(/\((\d+)\)/)?.[1]) : 0;
     await page
       .getByLabel('Tekst rozwiązania')
       .fill(`Liczba $n(n+1)$ jest parzysta, bo $n$ albo $n+1$ jest parzyste. Próba ${Date.now()}.`);
     await page.getByRole('button', { name: /prześlij rozwiązanie/i }).click();
     await expect(page.getByText(/Wynik: 5 \/ 6 punktów/)).toBeVisible({ timeout: 30000 });
+    // The history reloads after the result; until then its first row is an older solution
+    await expect(history).toHaveText(`Historia rozwiązań (${before + 1})`);
   }
 
   async function say(page: Page, button: string, message: string) {
@@ -83,7 +87,7 @@ test.describe('Disputed grades', () => {
     await expect(page.getByText('Uzasadnienie jest w pierwszej linijce.')).toHaveCount(0);
   });
 
-  test('a grade kept twice waits for the admin, who picks the score', async ({ page, context }) => {
+  test('a grade kept twice waits for the admin, who picks the score and adds a note', async ({ page, context }) => {
     await submit(page);
     let dispute = await say(page, 'Nie zgadzam się z oceną', 'Gdzie tu jest błąd?');
     await expect(dispute.getByText('Ocena zostaje: 5.')).toBeVisible({ timeout: 20000 });
@@ -105,6 +109,19 @@ test.describe('Disputed grades', () => {
     await page.goto('/admin/disputes');
     const card = page.getByTestId('admin-dispute').filter({ hasText: second });
     await expect(card.getByRole('button', { name: 'Zostaw 5' })).toBeVisible();
+    const note = card.getByLabel('Wiadomość dla ucznia (opcjonalnie)');
+    await note.fill('x'.repeat(1001));
+    await expect(card.getByRole('button', { name: 'Zmień na 6' })).toBeDisabled();
+    await note.fill('Krok \\(n(n+1)\\) jest w pracy.');
+    await expect(card.getByText('Podgląd wiadomości')).toBeVisible();
+    const words = 'Masz rację, krok jest w pracy.\nNastępnym razem napisz, że $n(n+1)$ jest parzyste.';
+    await note.fill(words);
+    await expect(card.getByText('Podgląd wiadomości')).toBeVisible();
+    // A look at the earlier decisions does not lose the note
+    await page.getByRole('button', { name: 'Ostatnie 50 wiadomości' }).click();
+    await expect(card.getByText('Uczeń').first()).toBeVisible();
+    await page.getByRole('button', { name: 'Czekają na decyzję' }).click();
+    await expect(note).toHaveValue(words);
     await shot(page, 'admin');
     await card.getByRole('button', { name: 'Zmień na 6' }).click();
     await expect(card).toHaveCount(0);
@@ -112,6 +129,8 @@ test.describe('Disputed grades', () => {
     await loginAs(context, TEST_USERS.default);
     await openList.getByRole('button', { name: /Rozwiń szczegóły rozwiązania zadania 3 z 2024/ }).first().click();
     await expect(openList.getByText('Pracę sprawdził człowiek. Ocena zmieniona: 6 (było 5).')).toBeVisible();
+    await expect(openList.getByText('Osoba sprawdzająca')).toBeVisible();
+    await expect(openList.getByText(/Masz rację, krok jest w pracy\./)).toBeVisible();
     await shot(openList, 'child-approved');
     await openList.close();
   });

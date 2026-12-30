@@ -441,6 +441,7 @@ class GradeDisputeDB(Base):
     created_at = Column(DateTime, nullable=False, default=utc_now)
     decided_at = Column(DateTime, nullable=True)  # only when a person decided
     decided_by = Column(String(255), nullable=True)  # admin e-mail
+    decision_note = Column(Text, nullable=True)  # the admin's words to the student
 
     submission = relationship("SubmissionDB", back_populates="disputes")
 

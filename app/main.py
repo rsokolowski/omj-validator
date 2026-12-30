@@ -2214,10 +2214,10 @@ async def admin_decide_dispute(
     body: DisputeDecisionRequest,
     db: Session = Depends(get_db),
 ):
-    """Raise the grade or keep it (admin only)."""
+    """Raise the grade or keep it, with an optional note to the student (admin only)."""
     _require_admin(request)
     admin = get_current_user(request) or {}
-    row = dispute_service.decide(db, dispute_id, body.score, admin.get("email"))
+    row = dispute_service.decide(db, dispute_id, body.score, body.note, admin.get("email"))
     submission_id, subject, state = row.submission_id, row.submission.user_id, row.status
     await _record_admin_access(
         request, resource="admin_dispute_decision", subject_user_id=subject, resource_id=submission_id
