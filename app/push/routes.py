@@ -107,12 +107,12 @@ async def send_test(request: Request, db: Session = Depends(get_db)):
     user_id = await current_member_id(request)
     _require_enabled()
     user = db.get(UserDB, user_id)
-    subscriptions = service.live_subscriptions(db, user) if user else []
-    if not subscriptions:
+    devices = service.live_device_ids(db, user) if user else []
+    if not devices:
         raise HTTPException(status.HTTP_409_CONFLICT, NO_DEVICE)
     now = monotonic_clock.monotonic()
     if now - _last_test.get(user_id, -TEST_COOLDOWN_SECONDS) < TEST_COOLDOWN_SECONDS:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, TEST_TOO_SOON)
     _last_test[user_id] = now
-    counts = await asyncio.to_thread(service.deliver, db, subscriptions, service.TEST_PAYLOAD, service.send)
-    return {"sent": counts[service.OK], "failed": counts[service.FAILED] + counts[service.GONE]}
+    counts = await asyncio.to_thread(service.deliver, db, user_id, devices, service.TEST_PAYLOAD, service.send)
+    return {"sent": counts[service.OK], "failed": sum(counts.values()) - counts[service.OK]}

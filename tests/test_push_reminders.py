@@ -1,8 +1,13 @@
 """Phone reminders about due patterns: the decisions, the daily run and the API."""
 
 from datetime import date, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
+import requests
+from pywebpush import WebPushException
+from sqlalchemy import event
+from sqlalchemy.orm import sessionmaker
 
 from app.config import settings
 from app.db.models import PatternDB, PushSubscriptionDB, ReminderSettingsDB, UserDB
@@ -41,14 +46,32 @@ def vapid(monkeypatch):
     push_routes._last_test.clear()
 
 
+@pytest.fixture(autouse=True)
+def fresh_retries():
+    service._retries.clear()
+
+
 class FakeSender:
-    def __init__(self, result=service.OK):
+    """``during``: called with (call number, user id) while a message is on its way."""
+
+    def __init__(self, result=service.OK, during=None):
         self.result = result
+        self.during = during
         self.sent = []
 
     def __call__(self, subscription, payload):
         self.sent.append((subscription.endpoint, payload))
+        if self.during:
+            self.during(len(self.sent), subscription.user_id)
         return self.result
+
+
+def in_parallel(db, action):
+    """What another request does and commits, in its own session."""
+    other = sessionmaker(bind=db.get_bind())()
+    action(other)
+    other.commit()
+    other.close()
 
 
 def add_pattern(db, user_id=USER_ID, due=TUESDAY, trigger="Iloczyn kilku kolejnych liczb", category="algebra", **kw):
@@ -147,9 +170,178 @@ class TestSend:
     def test_a_saved_address_that_is_not_allowed_is_forgotten_unsent(self, db, posted):
         """Saved before the check got stricter."""
         add_device(db, endpoint="https://evil.example\\.push.apple.com/x")
-        counts = service.deliver(db, db.query(PushSubscriptionDB).all(), service.TEST_PAYLOAD, service.send)
+        devices = service.live_device_ids(db, db.get(UserDB, USER_ID))
+        counts = service.deliver(db, USER_ID, devices, service.TEST_PAYLOAD, service.send)
         assert posted == [] and counts[service.GONE] == 1
         assert db.query(PushSubscriptionDB).count() == 0
+
+
+    @pytest.mark.parametrize("code, result", [
+        (400, service.REFUSED), (401, service.REFUSED), (403, service.REFUSED), (413, service.REFUSED),
+        (404, service.GONE), (410, service.GONE),
+        (408, service.FAILED), (429, service.FAILED), (500, service.FAILED), (503, service.FAILED),
+    ])
+    def test_a_refusal_differs_from_an_outage(self, db, vapid, monkeypatch, code, result):
+        def answer(**kw):
+            raise WebPushException("x", response=SimpleNamespace(status_code=code))
+
+        monkeypatch.setattr("pywebpush.webpush", answer)
+        add_device(db)
+        assert service.send(db.query(PushSubscriptionDB).one(), service.TEST_PAYLOAD) == result
+
+    @pytest.mark.parametrize("error, result", [
+        (requests.ConnectionError(), service.FAILED),
+        (requests.Timeout(), service.FAILED),
+        # Ours: an unusable device key or VAPID key fails the same way every time
+        (ValueError("not on the curve"), service.REFUSED),
+        (WebPushException("VAPID dict missing 'private_key'"), service.REFUSED),
+    ])
+    def test_no_connection_is_an_outage_a_bad_key_is_not(self, db, vapid, monkeypatch, error, result):
+        def answer(**kw):
+            raise error
+
+        monkeypatch.setattr("pywebpush.webpush", answer)
+        add_device(db)
+        assert service.send(db.query(PushSubscriptionDB).one(), service.TEST_PAYLOAD) == result
+
+
+class TestRetries:
+    @staticmethod
+    def evening(db, sender, day=TUESDAY):
+        """The loop's passes from the slot to the end of the day; the minutes with a message."""
+        minutes = []
+        for minute in range(5 * 60):
+            before = len(sender.sent)
+            service.run_reminders(db, at(day, 16, 30) + timedelta(minutes=minute), sender)
+            if len(sender.sent) > before:
+                minutes.append(minute)
+        return minutes
+
+    def test_a_refused_device_is_tried_once_a_day(self, db):
+        add_pattern(db)
+        add_device(db)
+        sender = FakeSender(service.REFUSED)
+        assert self.evening(db, sender) == [0]
+        assert self.evening(db, sender, TUESDAY + timedelta(days=1)) == [0]
+        # Our keys may be the reason, so the device is kept
+        assert db.query(PushSubscriptionDB).count() == 1
+
+    def test_an_outage_is_retried_less_and_less_often(self, db):
+        add_pattern(db)
+        add_device(db)
+        assert self.evening(db, FakeSender(service.FAILED)) == [
+            0, 1, 3, 7, 15, 31, 63, 123, 183, 243,
+            295,  # 21:25, the last try: another hour would be past LATEST_SEND
+        ]
+        # The next day starts over
+        assert self.evening(db, FakeSender(service.FAILED), TUESDAY + timedelta(days=1))[:3] == [0, 1, 3]
+
+    def test_a_device_switched_on_again_does_not_inherit_the_wait(self, db):
+        add_pattern(db)
+        add_device(db)
+        for minute in (0, 1, 3, 7):
+            service.run_reminders(db, at(TUESDAY, 16, 30 + minute), FakeSender(service.FAILED))
+        add_device(db, endpoint=FCM)
+        sender = FakeSender()
+        service.run_reminders(db, at(TUESDAY, 16, 38), sender)
+        assert FCM in {endpoint for endpoint, _ in sender.sent}
+
+    def test_an_error_before_sending_does_not_use_up_the_day(self, db, monkeypatch):
+        add_pattern(db)
+        add_device(db)
+
+        def broken(*args):
+            raise RuntimeError("connection lost")
+
+        with monkeypatch.context() as m:
+            m.setattr(service, "live_device_ids", broken)
+            assert service.run_reminders(db, at(TUESDAY, 16, 30), FakeSender()) == 0
+        assert service.run_reminders(db, at(TUESDAY, 16, 31), FakeSender()) == 1
+
+    def test_the_reminder_arrives_once_after_an_outage(self, db):
+        add_pattern(db)
+        add_device(db)
+        for minute in (0, 1):
+            service.run_reminders(db, at(TUESDAY, 16, 30 + minute), FakeSender(service.FAILED))
+        sender = FakeSender()
+        assert len(self.evening(db, sender)) == 1
+        assert service._retries == {}
+
+
+class TestMeanwhile:
+    """Somebody switches a device off, or leaves, while messages are being sent."""
+
+    def test_a_device_switched_off_after_its_message(self, db):
+        add_pattern(db)
+        for endpoint in (APPLE, FCM):
+            add_device(db, endpoint=endpoint)
+
+        def during(call, user_id):
+            if call == 2:
+                in_parallel(db, lambda s: service.unsubscribe(s, USER_ID, sender.sent[0][0]))
+
+        sender = FakeSender(during=during)
+        assert service.run_reminders(db, at(TUESDAY, 17, 0), sender) == 1
+        [left] = db.query(PushSubscriptionDB).all()
+        assert left.endpoint == sender.sent[1][0] and left.last_success_at is not None
+
+    def test_a_device_switched_off_before_its_message_gets_none(self, db):
+        add_pattern(db)
+        for endpoint in (APPLE, FCM):
+            add_device(db, endpoint=endpoint)
+
+        def during(call, user_id):
+            other = ({APPLE, FCM} - {sender.sent[0][0]}).pop()
+            in_parallel(db, lambda s: service.unsubscribe(s, USER_ID, other))
+
+        sender = FakeSender(during=during)
+        assert service.run_reminders(db, at(TUESDAY, 17, 0), sender) == 1
+        assert len(sender.sent) == 1
+
+    @pytest.mark.parametrize("change", [
+        # The same browser on a shared phone, now signed in to another account
+        lambda s, endpoint: add_device(s, OTHER_USER_ID, endpoint),
+        # A password reset
+        lambda s, endpoint: setattr(s.get(UserDB, USER_ID), "session_version", 1),
+    ])
+    def test_a_device_no_longer_of_this_session_gets_none(self, db, change):
+        add_pattern(db)
+        for endpoint in (APPLE, FCM):
+            add_device(db, endpoint=endpoint)
+
+        def during(call, user_id):
+            if call == 1:
+                other = ({APPLE, FCM} - {sender.sent[0][0]}).pop()
+                in_parallel(db, lambda s: change(s, other))
+
+        sender = FakeSender(during=during)
+        service.deliver(db, USER_ID, service.live_device_ids(db, db.get(UserDB, USER_ID)), {}, sender)
+        assert len(sender.sent) == 1
+
+    @pytest.fixture
+    def two_users(self, db):
+        for user_id, endpoint in ((USER_ID, APPLE), (OTHER_USER_ID, FCM)):
+            add_pattern(db, user_id=user_id)
+            add_device(db, user_id, endpoint)
+
+    def test_an_account_deleted_meanwhile_does_not_stop_the_others(self, db, two_users):
+        def during(call, user_id):
+            if call == 1:
+                in_parallel(db, lambda s: s.delete(s.get(UserDB, user_id)))
+
+        sender = FakeSender(during=during)
+        service.run_reminders(db, at(TUESDAY, 17, 0), sender)
+        assert {endpoint for endpoint, _ in sender.sent} == {APPLE, FCM}
+
+    def test_an_error_for_one_user_does_not_stop_the_others(self, db, two_users, caplog):
+        def during(call, user_id):
+            if call == 1:
+                raise RuntimeError("Tajne dane")
+
+        sender = FakeSender(during=during)
+        assert service.run_reminders(db, at(TUESDAY, 17, 0), sender) == 1
+        assert len(sender.sent) == 2
+        assert "RuntimeError" in caplog.text and "Tajne dane" not in caplog.text
 
 
 class TestDailyRun:
@@ -224,6 +416,27 @@ class TestSubscriptions:
         assert len(endpoints) == service.MAX_SUBSCRIPTIONS_PER_USER
         assert f"{FCM}0" not in endpoints and f"{FCM}11" in endpoints
 
+    @staticmethod
+    def just_before_insert(db, action):
+        """The other request commits between our SELECT and our INSERT."""
+        event.listen(db, "before_flush", lambda *_: in_parallel(db, action), once=True)
+
+    def test_the_same_device_registered_twice_at_once(self, db):
+        self.just_before_insert(db, lambda s: add_device(s))
+        add_device(db)
+        assert db.query(PushSubscriptionDB).one().user_id == USER_ID
+
+    def test_registered_at_once_by_an_account_without_its_keys(self, db):
+        self.just_before_insert(db, lambda s: add_device(s, OTHER_USER_ID))
+        with pytest.raises(service.EndpointTaken):
+            service.subscribe(db, USER_ID, APPLE, OTHER_KEYS["p256dh"], OTHER_KEYS["auth"])
+        assert db.query(PushSubscriptionDB).one().user_id == OTHER_USER_ID
+
+    def test_times_saved_twice_at_once(self, db):
+        self.just_before_insert(db, lambda s: service.save_times(s, USER_ID, "17:00", "09:00"))
+        service.save_times(db, USER_ID, "18:00", "11:00")
+        assert service.times_for(db, USER_ID).weekday_time == "18:00"
+
     def test_deleted_with_account(self, db):
         add_device(db)
         service.save_times(db, USER_ID, "17:00", "10:00")
@@ -274,6 +487,11 @@ class TestApi:
         assert client.post("/api/push/test").json() == {"sent": 1, "failed": 0}
         assert sender.sent[0][1] == service.TEST_PAYLOAD
         assert client.post("/api/push/test").status_code == 429
+
+    def test_test_notification_reports_a_refusal(self, client, db, vapid, monkeypatch):
+        monkeypatch.setattr(service, "send", FakeSender(service.REFUSED))
+        add_device(db)
+        assert client.post("/api/push/test").json() == {"sent": 0, "failed": 1}
 
 
 class TestSecurityFixes:

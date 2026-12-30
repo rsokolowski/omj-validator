@@ -12,7 +12,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from typing import Callable, Optional
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
@@ -167,7 +167,11 @@ TEST_PAYLOAD = {
 
 # ------------------------------------------------------------------ sending
 
-OK, GONE, FAILED = "ok", "gone", "failed"
+# refused: the message cannot be sent or is not accepted, trying again changes
+# nothing (the device is kept: our own keys may be the reason);
+# failed: the push service could not be reached or is busy, worth another try
+OK, GONE, REFUSED, FAILED = "ok", "gone", "refused", "failed"
+_BUSY_CODES = (408, 429)
 
 
 def _no_redirect_session():
@@ -181,6 +185,7 @@ def _no_redirect_session():
 
 def send(subscription: PushSubscriptionDB, payload: dict) -> str:
     """POST one encrypted message to the device's push service (blocking)."""
+    import requests
     from pywebpush import WebPushException, webpush
 
     if not valid_endpoint(subscription.endpoint):
@@ -209,10 +214,16 @@ def send(subscription: PushSubscriptionDB, payload: dict) -> str:
         if status_code in (404, 410):
             return GONE
         logger.warning(f"Web push failed: HTTP {status_code}")
+        # No code: pywebpush could not even build the request
+        if status_code is None or (400 <= status_code < 500 and status_code not in _BUSY_CODES):
+            return REFUSED
         return FAILED
-    except Exception as e:  # includes TooManyRedirects for any 3xx
+    except requests.RequestException as e:  # includes TooManyRedirects for any 3xx
         logger.warning(f"Web push failed: {type(e).__name__}")
         return FAILED
+    except Exception as e:  # an unusable device key or VAPID key
+        logger.warning(f"Web push failed: {type(e).__name__}")
+        return REFUSED
     finally:
         session.close()
 
@@ -220,17 +231,38 @@ def send(subscription: PushSubscriptionDB, payload: dict) -> str:
 Sender = Callable[[PushSubscriptionDB, dict], str]
 
 
-def deliver(db: Session, subscriptions: list[PushSubscriptionDB], payload: dict, sender: Sender) -> dict:
-    """Send to every device; forget those that are gone or whose endpoint is not allowed."""
-    counts = {OK: 0, GONE: 0, FAILED: 0}
-    for subscription in subscriptions:
+def deliver(db: Session, user_id: str, device_ids: list[int], payload: dict, sender: Sender) -> dict:
+    """Send to every device; forget those that are gone or whose endpoint is not allowed.
+
+    A message takes seconds, and meanwhile a device can be switched off, move to
+    another account (a shared phone) or be silenced by a password reset. So each
+    is read right before its message and must still be this user's; no
+    transaction stays open during it, and the outcome is written by id.
+    """
+    counts = {OK: 0, GONE: 0, REFUSED: 0, FAILED: 0}
+    for device_id in device_ids:
+        subscription = (
+            db.query(PushSubscriptionDB)
+            .join(UserDB, UserDB.id == PushSubscriptionDB.user_id)
+            .filter(
+                PushSubscriptionDB.id == device_id,
+                UserDB.id == user_id,
+                UserDB.session_version == PushSubscriptionDB.session_version,
+            )
+            .first()
+        )
+        if subscription is None:
+            continue
+        db.expunge(subscription)
+        db.commit()
         result = sender(subscription, payload)
         counts[result] += 1
+        device = db.query(PushSubscriptionDB).filter(PushSubscriptionDB.id == device_id)
         if result == GONE:
-            db.delete(subscription)
+            device.delete(synchronize_session=False)
         elif result == OK:
-            subscription.last_success_at = utc_now()
-    db.commit()
+            device.update({"last_success_at": utc_now()}, synchronize_session=False)
+        db.commit()
     return counts
 
 
@@ -251,13 +283,30 @@ def times_for(db: Session, user_id: str) -> ReminderTimes:
     return ReminderTimes(row.weekday_time, row.weekend_time, row.last_run_on)
 
 
+def _store(db: Session, write: Callable[[], None]) -> None:
+    """Run ``write`` (update the row, or insert it when there is none) and commit.
+
+    Once more when a parallel request (two tabs, a double tap) inserted the same
+    row in between: this time there is a row to update.
+    """
+    try:
+        write()
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        write()
+        db.commit()
+
+
 def save_times(db: Session, user_id: str, weekday_time: str, weekend_time: str) -> None:
-    row = db.get(ReminderSettingsDB, user_id)
-    if row:
-        row.weekday_time, row.weekend_time = weekday_time, weekend_time
-    else:
-        db.add(ReminderSettingsDB(user_id=user_id, weekday_time=weekday_time, weekend_time=weekend_time))
-    db.commit()
+    def write():
+        row = db.get(ReminderSettingsDB, user_id)
+        if row:
+            row.weekday_time, row.weekend_time = weekday_time, weekend_time
+        else:
+            db.add(ReminderSettingsDB(user_id=user_id, weekday_time=weekday_time, weekend_time=weekend_time))
+
+    _store(db, write)
 
 
 class EndpointTaken(Exception):
@@ -271,6 +320,11 @@ def subscribe(db: Session, user_id: str, endpoint: str, p256dh: str, auth: str) 
     - the same browser on a shared phone. Knowing someone's endpoint alone is
     not enough to take their device over.
     """
+    _store(db, lambda: _write_subscription(db, user_id, endpoint, p256dh, auth))
+    _retries.pop(user_id, None)  # the wait was for the devices of before
+
+
+def _write_subscription(db: Session, user_id: str, endpoint: str, p256dh: str, auth: str) -> None:
     user = db.get(UserDB, user_id)
     session_version = user.session_version if user else 0
     row = db.query(PushSubscriptionDB).filter(PushSubscriptionDB.endpoint == endpoint).first()
@@ -294,7 +348,6 @@ def subscribe(db: Session, user_id: str, endpoint: str, p256dh: str, auth: str) 
     )
     for stale in rows[MAX_SUBSCRIPTIONS_PER_USER:]:
         db.delete(stale)
-    db.commit()
 
 
 def unsubscribe(db: Session, user_id: str, endpoint: str) -> bool:
@@ -311,7 +364,7 @@ def subscriptions_of(db: Session, user_id: str) -> list[PushSubscriptionDB]:
     return db.query(PushSubscriptionDB).filter(PushSubscriptionDB.user_id == user_id).all()
 
 
-def live_subscriptions(db: Session, user: UserDB) -> list[PushSubscriptionDB]:
+def live_device_ids(db: Session, user: UserDB) -> list[int]:
     """Devices switched on in the current session; older ones are deleted.
 
     After a password reset (session_version bumped) a device that was signed
@@ -320,7 +373,7 @@ def live_subscriptions(db: Session, user: UserDB) -> list[PushSubscriptionDB]:
     live = []
     for subscription in subscriptions_of(db, user.id):
         if subscription.session_version == user.session_version:
-            live.append(subscription)
+            live.append(subscription.id)
         else:
             db.delete(subscription)
     db.commit()
@@ -386,34 +439,84 @@ def _due_triggers(db: Session, user_id: str, today: date) -> list[tuple[str, Opt
 
 
 def _release(db: Session, user_id: str) -> None:
-    """Every device failed (push service down): let the next run try again."""
+    """No device got it (push service down): let a later run try again (see _Retry)."""
     db.execute(update(ReminderSettingsDB).where(ReminderSettingsDB.user_id == user_id).values(last_run_on=None))
     db.commit()
+
+
+RETRY_MAX_MINUTES = 60
+LAST_TRY = time(21, 25)  # a wait never skips the evening's end (LATEST_SEND)
+
+
+@dataclass
+class _Retry:
+    """When to try again for a user none of whose devices could be reached.
+
+    1, 2, 4... minutes after the last try, at most RETRY_MAX_MINUTES, and once
+    more at LAST_TRY. Kept in memory (one worker): a restart only means one try
+    too early.
+    """
+
+    day: date
+    not_before: datetime
+    wait_minutes: int
+
+
+_retries: dict[str, _Retry] = {}
+
+
+def _wait_longer(user_id: str, now_local: datetime) -> None:
+    last = _retries.get(user_id)
+    wait = min(last.wait_minutes * 2, RETRY_MAX_MINUTES) if last else 1
+    not_before = now_local + timedelta(minutes=wait)
+    last_try = datetime.combine(now_local.date(), LAST_TRY, tzinfo=now_local.tzinfo)
+    if now_local < last_try:
+        not_before = min(not_before, last_try)
+    _retries[user_id] = _Retry(now_local.date(), not_before, wait)
 
 
 def run_reminders(db: Session, now: Optional[datetime] = None, sender: Sender = send) -> int:
     """Send today's reminders that are due by now; returns how many users got one."""
     now_local = (now or datetime.now(WARSAW)).astimezone(WARSAW)
     today = now_local.date()
+    # list(): a request that switches a device on removes entries at the same time
+    for user_id in [u for u, retry in list(_retries.items()) if retry.day != today]:
+        _retries.pop(user_id, None)
     reminded = 0
     for user_id, weekday_time, weekend_time in _candidates(db, today):
         if not should_run(now_local, weekday_time, weekend_time, None):
             continue
-        if not _claim(db, user_id, today):
+        retry = _retries.get(user_id)
+        if retry and now_local < retry.not_before:
             continue
-        due = _due_triggers(db, user_id, today)
-        if not due:
-            continue
-        # The same pattern the review page opens with
-        first = srs.interleave(due, key=lambda row: row[1])[0]
-        payload = reminder_payload(len(due), first[0])
-        counts = deliver(db, live_subscriptions(db, db.get(UserDB, user_id)), payload, sender)
-        if counts[OK]:
-            reminded += 1
-        elif counts[FAILED]:
-            _release(db, user_id)
-        logger.info(
-            f"Pattern reminder for {mask_user_id(user_id)}: {len(due)} due, "
-            f"sent {counts[OK]}, gone {counts[GONE]}, failed {counts[FAILED]}"
-        )
+        try:
+            reminded += _remind(db, user_id, now_local, sender)
+        except Exception as e:
+            # One user's trouble must not cost the others their reminder
+            db.rollback()
+            logger.warning(f"Pattern reminder for {mask_user_id(user_id)} failed: {type(e).__name__}")
     return reminded
+
+
+def _remind(db: Session, user_id: str, now_local: datetime, sender: Sender) -> bool:
+    """Today's reminder of one user; True when a device got it."""
+    today = now_local.date()
+    # Read before the claim: an error here must not use up the day
+    due = _due_triggers(db, user_id, today)
+    device_ids = live_device_ids(db, db.get(UserDB, user_id)) if due else []
+    if not _claim(db, user_id, today) or not due:
+        return False
+    # The same pattern the review page opens with
+    first = srs.interleave(due, key=lambda row: row[1])[0]
+    payload = reminder_payload(len(due), first[0])
+    counts = deliver(db, user_id, device_ids, payload, sender)
+    if counts[FAILED] and not counts[OK]:
+        _release(db, user_id)
+        _wait_longer(user_id, now_local)
+    else:
+        _retries.pop(user_id, None)
+    logger.info(
+        f"Pattern reminder for {mask_user_id(user_id)}: {len(due)} due, sent {counts[OK]}, "
+        f"gone {counts[GONE]}, refused {counts[REFUSED]}, failed {counts[FAILED]}"
+    )
+    return bool(counts[OK])

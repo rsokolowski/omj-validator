@@ -468,8 +468,9 @@ GET  /uploads/{path}                 # Serve uploaded images
    `public/sw.js` - push + notification click only, no fetch handler/caching); on iPhone Web
    Push works only from the Home Screen app. `ReminderCard` on `/wzorce` subscribes the device.
    An in-process loop (`app/main.py`, every 60 s) runs `app/push/service.py::run_reminders`: past
-   the user's slot (Europe/Warsaw) and before 21:00, once a day (`last_run_on` claimed with a
-   conditional UPDATE), and only when a pattern is due - "N wzorce czekają na powtórkę" + the first
+   the user's slot (Europe/Warsaw) and before 21:30, once a day (`last_run_on` claimed with a
+   conditional UPDATE; when no device could be reached, again after 1, 2, 4... up to 60 minutes
+   and at 21:25; a permanent refusal, 4xx, waits for the next day), and only when a pattern is due - "N wzorce czekają na powtórkę" + the first
    trigger, tap opens `/wzorce/powtorka`. Payloads are encrypted end to end (pywebpush); the
    server POSTs only to allowlisted push-service hosts (SSRF).
 
