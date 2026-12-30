@@ -110,8 +110,10 @@ erasing an account does not reset these limits either.
 ### grade_disputes
 
 One message of a student who disagrees with a grade ("Nie zgadzam się z oceną"),
-the model's answer and the admin's decision. `status`: checking -> answered |
-waiting -> approved | rejected; failed does not count. At most one checking /
+the model's answer and, if it came to that, the admin's decision. `status`:
+checking -> approved (the model raised the grade) | answered (it stays) |
+waiting (it stays again) -> approved | rejected by an admin (`decided_at` set);
+failed does not count. `proposed_score`: the new score. At most one checking /
 waiting row per submission (partial unique index `uq_grade_disputes_open`).
 Deleted with the submission.
 

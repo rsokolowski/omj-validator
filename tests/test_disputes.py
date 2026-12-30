@@ -1,4 +1,4 @@
-"""Disputed grades: message -> second look -> admin decision (app/disputes)."""
+"""Disputed grades: message -> second look -> raised at once, or a person decides (app/disputes)."""
 
 import asyncio
 from datetime import timedelta
@@ -119,8 +119,9 @@ def admin(app, monkeypatch, db):
     return app
 
 
-def decide(app, dispute_id, accept):
-    return asyncio.run(call(app, "POST", f"/api/admin/disputes/{dispute_id}/decision", json={"accept": accept}))
+def decide(app, dispute_id, score):
+    """score None keeps the grade."""
+    return asyncio.run(call(app, "POST", f"/api/admin/disputes/{dispute_id}/decision", json={"score": score}))
 
 
 # --------------------------------------------------------------------- student
@@ -128,7 +129,7 @@ def decide(app, dispute_id, accept):
 
 def test_nothing_sent_yet(app, graded, spawned):
     body = get(app).json()
-    assert body["can_send"] is True and body["messages"] == [] and body["messages_left"] == 3
+    assert body["can_send"] is True and body["messages"] == [] and body["person_next"] is False
 
 
 def test_message_is_checked_and_the_grade_stays(app, db, graded, spawned, monkeypatch):
@@ -145,21 +146,69 @@ def test_message_is_checked_and_the_grade_stays(app, db, graded, spawned, monkey
     body = get(app).json()
     assert body["messages"][0]["status"] == "answered"
     assert body["messages"][0]["answer"] == "Ocena zostaje."
-    assert body["can_send"] is True and body["messages_left"] == 2 and body["score"] == 5
+    assert body["can_send"] is True and body["person_next"] is True and body["score"] == 5
     assert db.query(AIUsageDB).one().meta == {"estimated_cost": 0.1}
     assert take_digest_message() is None
 
 
-def test_a_raise_waits_and_does_not_touch_the_score(app, db, graded, spawned, monkeypatch):
+def test_a_raise_changes_the_score_at_once(app, db, spawned, monkeypatch):
+    add_submission(db, scoring_meta={"model": "m"})
     send(app)
     run_all(db, monkeypatch, spawned, StubProvider(RAISE))
 
+    sub = db.get(SubmissionDB, SUB)
+    assert sub.score == 6 and sub.feedback == "Brakuje kroku."
+    assert sub.scoring_meta == {"model": "m", "before_dispute": {"score": 5, "issue_type": "none"}}
     body = get(app).json()
-    assert body["messages"][0]["status"] == "waiting" and body["messages"][0]["proposed_score"] == 6
-    assert body["score"] == 5 and body["can_send"] is False
+    [message] = body["messages"]
+    assert (message["status"], message["score_before"], message["new_score"]) == ("approved", 5, 6)
+    assert message["by_person"] is False
+    assert body["score"] == 6 and body["can_send"] is False and body["dispute_state"] == "approved"
+    assert take_digest_message() is None
+
+
+def test_the_same_grade_kept_twice_goes_to_a_person(app, db, graded, spawned, monkeypatch):
+    for _ in range(2):
+        assert send(app).status_code == 202
+        run_all(db, monkeypatch, spawned, StubProvider())
+    body = get(app).json()
+    assert [m["status"] for m in body["messages"]] == ["answered", "waiting"]
+    assert body["messages"][1]["answer"] == "Ocena zostaje."
+    assert body["score"] == 5 and body["can_send"] is False and body["dispute_state"] == "waiting"
     assert send(app).status_code == 409
     digest = take_digest_message()
-    assert "1 grade change waiting" in digest and SUB not in digest and "started" not in digest
+    assert "1 disputed grade waiting" in digest and SUB not in digest and "started" not in digest
+
+
+def test_a_raise_on_the_second_message_needs_no_person(app, db, graded, spawned, monkeypatch):
+    for provider in (StubProvider(), StubProvider(RAISE)):
+        send(app)
+        run_all(db, monkeypatch, spawned, provider)
+    assert get(app).json()["score"] == 6 and take_digest_message() is None
+
+
+def test_the_last_message_goes_to_a_person_when_the_grade_stays(app, db, spawned, monkeypatch):
+    """Two raises, then a first "keep": there is no message left to disagree with it."""
+    add_submission(db, score=0)
+    for score in (2, 5):
+        send(app)
+        run_all(db, monkeypatch, spawned, StubProvider(DisputeResult(raises=True, score=score, answer="Tak.")))
+    assert get(app).json()["person_next"] is True
+    send(app)
+    run_all(db, monkeypatch, spawned, StubProvider())
+    assert get(app).json()["messages"][-1]["status"] == "waiting"
+    assert "1 disputed grade" in take_digest_message()
+
+
+@pytest.mark.parametrize("result", [RAISE, None])
+def test_an_answer_about_a_grade_that_changed_meanwhile_is_dropped(app, db, graded, spawned, monkeypatch, result):
+    send(app)
+    graded.score = 2
+    db.commit()
+    run_all(db, monkeypatch, spawned, StubProvider(result))
+    assert db.get(SubmissionDB, SUB).score == 2
+    [message] = get(app).json()["messages"]
+    assert message["status"] == "failed" and message["answer"] is None
 
 
 def test_second_message_carries_the_conversation(app, db, graded, spawned, monkeypatch):
@@ -168,14 +217,6 @@ def test_second_message_carries_the_conversation(app, db, graded, spawned, monke
     send(app, "A co z trzecią linijką?")
     provider = run_all(db, monkeypatch, spawned, StubProvider())
     assert provider.reviews[0].history == [{"message": MESSAGE, "answer": "Ocena zostaje."}]
-
-
-def test_three_messages_per_grade(app, db, graded, spawned, monkeypatch):
-    for _ in range(3):
-        assert send(app).status_code == 202
-        run_all(db, monkeypatch, spawned, StubProvider())
-    assert get(app).json()["can_send"] is False
-    assert send(app).status_code == 409
 
 
 def test_a_second_message_while_checking_is_refused(app, db, graded, spawned):
@@ -202,7 +243,10 @@ def test_one_check_at_a_time_per_student(app, db, spawned, monkeypatch):
     assert db.query(GradeDisputeDB).count() == 1 and db.query(AIUsageDB).count() == 1
 
     # One waiting for a person does not block the next
-    run_all(db, monkeypatch, spawned, StubProvider(RAISE))
+    run_all(db, monkeypatch, spawned, StubProvider())
+    send(app)
+    run_all(db, monkeypatch, spawned, StubProvider())
+    assert get(app).json()["dispute_state"] == "waiting"
     assert send(app, url="/api/submissions/omj00002/dispute").status_code == 202
 
 
@@ -214,8 +258,8 @@ def test_daily_limit_across_grades(app, db, spawned, monkeypatch):
     run_all(db, monkeypatch, spawned, StubProvider())
     response = send(app, url="/api/submissions/omj00002/dispute")
     assert response.status_code == 429
-    # Refused: no message is left behind and none is used up
-    assert get(app, "/api/submissions/omj00002/dispute").json()["messages_left"] == 3
+    # Refused: no message is left behind
+    assert get(app, "/api/submissions/omj00002/dispute").json()["messages"] == []
 
 
 @pytest.mark.parametrize("error", [AIProviderError("x"), RuntimeError("x"), AIUnavailableError("x", kind="timeout")])
@@ -224,7 +268,7 @@ def test_a_failed_check_does_not_use_up_a_message(app, db, graded, spawned, monk
     run_all(db, monkeypatch, spawned, StubProvider(error=error))
     body = get(app).json()
     assert body["messages"][-1]["status"] == "failed" and body["messages"][-1]["message"] == MESSAGE
-    assert body["messages_left"] == 3 and body["can_send"] is True
+    assert body["person_next"] is False and body["can_send"] is True
 
     send(app)
     run_all(db, monkeypatch, spawned, StubProvider())
@@ -264,6 +308,12 @@ def test_a_flagged_student_is_not_told_what_was_detected(app, db, spawned, monke
     assert message["status"] == "answered"
     assert (message["answer"] == "W pracy jest dopisek dla oceniającego.") is told
     assert told or message["answer"] == service.FLAGGED_KEPT_ANSWER
+
+    send(app)
+    run_all(db, monkeypatch, spawned, StubProvider(DisputeResult(answer="W pracy jest dopisek dla oceniającego.")))
+    last = get(app).json()["messages"][-1]
+    assert last["status"] == "waiting"
+    assert told or last["answer"] == service.FLAGGED_WAITING_ANSWER
 
 
 @pytest.mark.parametrize("cause", ["queue", "spend cap", "file gone", "no provider"])
@@ -396,70 +446,103 @@ def test_private_task_uses_the_text_it_was_graded_against(app, db, spawned, monk
 
 
 def waiting(app, db, spawned, monkeypatch, **fields):
+    """The model kept the grade twice."""
     add_submission(db, **fields)
-    send(app)
-    run_all(db, monkeypatch, spawned, StubProvider(RAISE))
-    return db.query(GradeDisputeDB).one().id
+    for _ in range(2):
+        send(app)
+        run_all(db, monkeypatch, spawned, StubProvider())
+    take_digest_message()
+    return get(app).json()["messages"][-1]["id"]
 
 
-def test_admin_approves(admin, db, spawned, monkeypatch):
-    dispute_id = waiting(admin, db, spawned, monkeypatch, scoring_meta={"model": "m"})
+def test_admin_raises_the_grade(admin, db, spawned, monkeypatch):
+    dispute_id = waiting(admin, db, spawned, monkeypatch, score=2, scoring_meta={"model": "m"})
     [item] = asyncio.run(call(admin, "GET", "/api/admin/disputes")).json()["disputes"]
-    assert item["proposed_score"] == 6 and item["message"] == MESSAGE
-    assert item["submission"]["score"] == 5 and item["submission"]["solution_text"] == "Dowód"
+    assert item["score_options"] == [5, 6] and item["message"] == MESSAGE and len(item["history"]) == 1
+    assert item["submission"]["score"] == 2 and item["submission"]["solution_text"] == "Dowód"
 
-    assert decide(admin, dispute_id, True).json()["status"] == "approved"
+    assert decide(admin, dispute_id, 5).json()["status"] == "approved"
 
     db.expire_all()
     sub = db.get(SubmissionDB, SUB)
-    assert sub.score == 6 and sub.feedback == "Brakuje kroku."
-    assert sub.scoring_meta == {"model": "m", "before_dispute": {"score": 5, "issue_type": "none"}}
+    assert sub.score == 5 and sub.feedback == "Brakuje kroku."
+    assert sub.scoring_meta == {"model": "m", "before_dispute": {"score": 2, "issue_type": "none"}}
     body = get(admin).json()
-    assert body["score"] == 6 and body["messages"][0]["score_before"] == 5 and body["can_send"] is False
-    assert decide(admin, dispute_id, False).status_code == 409
+    last = body["messages"][-1]
+    assert (body["score"], last["score_before"], last["new_score"], last["by_person"]) == (5, 2, 5, True)
+    # A person decided: closed, although 5 is not the maximum
+    assert body["can_send"] is False and send(admin).status_code == 409
+    assert decide(admin, dispute_id, None).status_code == 409
     assert asyncio.run(call(admin, "GET", "/api/admin/disputes")).json()["disputes"] == []
-    assert len(asyncio.run(call(admin, "GET", "/api/admin/disputes?waiting=false")).json()["disputes"]) == 1
+    latest = asyncio.run(call(admin, "GET", "/api/admin/disputes?waiting=false")).json()["disputes"]
+    assert len(latest) == 2 and latest[0]["score_options"] == []
 
 
 def test_admin_keeps_the_grade_and_the_dispute_is_closed(admin, db, spawned, monkeypatch):
     dispute_id = waiting(admin, db, spawned, monkeypatch)
-    assert decide(admin, dispute_id, False).json()["status"] == "rejected"
+    assert decide(admin, dispute_id, None).json()["status"] == "rejected"
     body = get(admin).json()
-    assert body["score"] == 5 and body["messages"][0]["status"] == "rejected" and body["can_send"] is False
+    last = body["messages"][-1]
+    assert body["score"] == 5 and last["status"] == "rejected" and last["by_person"] and body["can_send"] is False
 
 
-def test_approving_clears_a_wrong_manipulation_mark(admin, db, spawned, monkeypatch):
-    dispute_id = waiting(
-        admin, db, spawned, monkeypatch,
-        score=0, issue_type=IssueType.INJECTION, abuse_score=95, feedback="Nie udało się przeanalizować.",
-    )
-    decide(admin, dispute_id, True)
+@pytest.mark.parametrize("etap, score, wrong", [("etap2", 5, 5), ("etap2", 5, 2), ("etap2", 2, 4), ("etap1", 1, 6)])
+def test_admin_can_only_pick_a_higher_score_of_the_stage(admin, db, spawned, monkeypatch, etap, score, wrong):
+    dispute_id = waiting(admin, db, spawned, monkeypatch, etap=etap, score=score)
+    assert decide(admin, dispute_id, wrong).status_code == 422
+    db.expire_all()
+    assert db.get(SubmissionDB, SUB).score == score
+    assert get(admin).json()["dispute_state"] == "waiting"
+
+
+def test_a_decision_without_a_score_field_is_refused(admin, db, spawned, monkeypatch):
+    dispute_id = waiting(admin, db, spawned, monkeypatch)
+    response = asyncio.run(call(admin, "POST", f"/api/admin/disputes/{dispute_id}/decision", json={"accept": True}))
+    assert response.status_code == 422 and get(admin).json()["dispute_state"] == "waiting"
+
+
+@pytest.mark.parametrize("by_person", [False, True])
+@pytest.mark.parametrize("fields", [
+    {"score": 0, "issue_type": IssueType.INJECTION, "abuse_score": 95, "feedback": "Nie udało się przeanalizować."},
+    {"score": 0, "feedback": parse_ai_response("no json here", "Gemini").feedback},
+])
+def test_a_raise_replaces_a_comment_that_said_the_work_could_not_be_graded(
+    admin, db, spawned, monkeypatch, fields, by_person
+):
+    if by_person:
+        decide(admin, waiting(admin, db, spawned, monkeypatch, **fields), 6)
+    else:
+        add_submission(db, **fields)
+        send(admin)
+        run_all(db, monkeypatch, spawned, StubProvider(RAISE))
     db.expire_all()
     sub = db.get(SubmissionDB, SUB)
-    assert (sub.score, sub.issue_type, sub.abuse_score, sub.feedback) == (6, IssueType.NONE, 0, "Masz rację.")
-    assert sub.scoring_meta["before_dispute"]["issue_type"] == "injection"
+    assert (sub.score, sub.issue_type, sub.abuse_score or 0) == (6, IssueType.NONE, 0)
+    assert sub.feedback == (service.PERSON_RAISED_FEEDBACK if by_person else "Masz rację.")
+    assert sub.scoring_meta["before_dispute"] == {
+        "score": 0, "issue_type": fields.get("issue_type", IssueType.NONE).value, "feedback": fields["feedback"],
+    }
     # The admin still sees the comment the student disputed
-    [item] = asyncio.run(call(admin, "GET", "/api/admin/disputes?waiting=false")).json()["disputes"]
-    assert item["submission"]["feedback"] == "Nie udało się przeanalizować."
+    items = asyncio.run(call(admin, "GET", "/api/admin/disputes?waiting=false")).json()["disputes"]
+    assert items[0]["submission"]["feedback"] == fields["feedback"]
 
 
-def test_approving_replaces_the_text_about_an_unreadable_answer(admin, db, spawned, monkeypatch):
-    unreadable = parse_ai_response("no json here", "Gemini")
-    dispute_id = waiting(admin, db, spawned, monkeypatch, score=unreadable.score, feedback=unreadable.feedback)
-    decide(admin, dispute_id, True)
-    db.expire_all()
-    sub = db.get(SubmissionDB, SUB)
-    assert (sub.score, sub.feedback) == (6, "Masz rację.")
-    assert sub.scoring_meta["before_dispute"]["feedback"] == unreadable.feedback
+def test_the_admin_sees_the_comment_of_the_grade_that_waits(admin, db, spawned, monkeypatch):
+    """Raised from an unreadable 0 to 5 with a new comment, then the 5 is kept twice."""
+    add_submission(db, score=0, issue_type=IssueType.INJECTION, feedback="Nie udało się przeanalizować.")
+    raised = DisputeResult(raises=True, score=5, answer="Teraz 5, brakuje jednego kroku.")
+    for result in (raised, None, None):
+        send(admin)
+        run_all(db, monkeypatch, spawned, StubProvider(result))
+    [item] = asyncio.run(call(admin, "GET", "/api/admin/disputes")).json()["disputes"]
+    assert item["score_before"] == 5 and item["submission"]["feedback"] == raised.answer
 
 
-def test_a_second_approved_change_keeps_the_first_grade_on_record(admin, db, spawned, monkeypatch):
+def test_a_second_raise_keeps_the_first_grade_on_record(app, db, spawned, monkeypatch):
     add_submission(db, score=0, issue_type=IssueType.INJECTION, feedback="Nie udało się przeanalizować.")
     for score in (5, 6):
-        assert send(admin).status_code == 202
+        assert send(app).status_code == 202
         run_all(db, monkeypatch, spawned, StubProvider(DisputeResult(raises=True, score=score, answer=f"Na {score}.")))
-        decide(admin, get(admin).json()["messages"][-1]["id"], True)
-    db.expire_all()
     sub = db.get(SubmissionDB, SUB)
     assert sub.score == 6
     assert sub.scoring_meta["before_dispute"] == {
@@ -470,7 +553,7 @@ def test_a_second_approved_change_keeps_the_first_grade_on_record(admin, db, spa
 def test_admin_endpoints_are_admin_only(app, db, spawned, monkeypatch):
     dispute_id = waiting(app, db, spawned, monkeypatch)
     assert asyncio.run(call(app, "GET", "/api/admin/disputes")).status_code == 403
-    assert decide(app, dispute_id, True).status_code == 403
+    assert decide(app, dispute_id, 6).status_code == 403
     assert db.get(SubmissionDB, SUB).score == 5
 
 
@@ -479,7 +562,7 @@ def test_admin_access_is_logged(admin, db, spawned, monkeypatch):
     # The admin's own data is not an audit event, so somebody else looks
     monkeypatch.setattr(main, "get_current_user", lambda r: {"user_id": "adm", "email": "kid@example.com"})
     asyncio.run(call(admin, "GET", "/api/admin/disputes"))
-    decide(admin, dispute_id, True)
+    decide(admin, dispute_id, 6)
     db.expire_all()
     rows = {(r.resource, r.subject_user_id, r.resource_id) for r in db.query(AdminAccessLogDB)}
     assert rows == {("admin_disputes_list", None, None), ("admin_dispute_decision", USER_ID, SUB)}

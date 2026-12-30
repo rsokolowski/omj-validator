@@ -18,7 +18,7 @@ const RETENTION_ADMIN_AUDIT = "12 miesięcy";
 
 // Zmieniajac tekst, zmien tez TERMS_VERSION w app/config.py (data zapisywana
 // przy kazdej zgodzie) - obie wartosci opisuja te sama wersje dokumentu.
-const LAST_UPDATED = "29 grudnia 2026";
+const LAST_UPDATED = "30 grudnia 2026";
 // Konto czekajace na zgode rodzica - app/accounts/service.py PENDING_TTL
 const PENDING_DAYS = 14;
 
@@ -947,9 +947,11 @@ export default function RegulaminPage() {
             maksymalna jest przycisk &bdquo;Nie zgadzam się z oceną&rdquo;. Napisz,
             z czym się nie zgadzasz, a program sprawdzi pracę jeszcze raz i
             odpowie. Liczy się tylko to, co jest w wysłanej pracy. Ocena nie może
-            się przez to obniżyć. Jeśli program uzna, że się pomylił, zaproponuje
-            wyższą ocenę, a o zmianie zdecyduje człowiek. Do jednej oceny możesz
-            wysłać 3 wiadomości, a w ciągu doby najwyżej 10.
+            się przez to obniżyć. Jeśli program uzna, że się pomylił, od razu
+            podniesie ocenę. Jeśli jej nie zmieni, a Ty nadal się nie zgadzasz,
+            napisz jeszcze raz. Gdy program znów nie zmieni oceny, pracę obejrzy
+            człowiek i to on zdecyduje. Do jednej oceny możesz wysłać najwyżej
+            3 wiadomości, a w ciągu doby 10.
           </Typography>
           <Typography paragraph>
             Możesz też napisać na{" "}

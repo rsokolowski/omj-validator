@@ -421,9 +421,10 @@ class PrivateTaskDB(Base):
 class GradeDisputeDB(Base):
     """One message of a student who disagrees with a grade, and the answer to it.
 
-    status: checking (the model is looking) -> answered (the grade stays) or
-    waiting (a higher score is proposed) -> approved / rejected by an admin;
-    failed = no answer came, the message does not count.
+    status: checking (the model is looking) -> approved (it raised the grade),
+    answered (the grade stays) or waiting (it stays again: an admin decides ->
+    approved / rejected, with decided_at); failed = no answer came, the message
+    does not count.
     """
 
     __tablename__ = "grade_disputes"
@@ -436,9 +437,9 @@ class GradeDisputeDB(Base):
     answer = Column(Text, nullable=True)
     status = Column(String(10), nullable=False, default="checking")
     score_before = Column(SmallInteger, nullable=False)
-    proposed_score = Column(SmallInteger, nullable=True)
+    proposed_score = Column(SmallInteger, nullable=True)  # the new score, from the model or an admin
     created_at = Column(DateTime, nullable=False, default=utc_now)
-    decided_at = Column(DateTime, nullable=True)
+    decided_at = Column(DateTime, nullable=True)  # only when a person decided
     decided_by = Column(String(255), nullable=True)  # admin e-mail
 
     submission = relationship("SubmissionDB", back_populates="disputes")

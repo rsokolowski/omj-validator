@@ -25,13 +25,13 @@ function DisputeCard({ dispute, onDecided }: { dispute: AdminDispute; onDecided:
   const [error, setError] = useState("");
   const waiting = dispute.status === "waiting";
 
-  const decide = async (accept: boolean) => {
+  const decide = async (score: number | null) => {
     setBusy(true);
     setError("");
     try {
       await fetchAPI(`/api/admin/disputes/${dispute.id}/decision`, {
         method: "POST",
-        body: JSON.stringify({ accept }),
+        body: JSON.stringify({ score }),
       });
       await onDecided();
     } catch (e) {
@@ -104,13 +104,15 @@ function DisputeCard({ dispute, onDecided }: { dispute: AdminDispute; onDecided:
         </Alert>
       )}
       {waiting && (
-        <Stack direction="row" spacing={1} sx={{ mt: 2 }}>
-          <Button variant="contained" disabled={busy} onClick={() => decide(true)}>
-            Zmień na {dispute.proposed_score}
+        <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ mt: 2 }}>
+          <Button variant="contained" disabled={busy} onClick={() => decide(null)}>
+            Zostaw {sub.score}
           </Button>
-          <Button variant="outlined" disabled={busy} onClick={() => decide(false)}>
-            Zostaw {dispute.score_before}
-          </Button>
+          {dispute.score_options.map((score) => (
+            <Button key={score} variant="outlined" disabled={busy} onClick={() => decide(score)}>
+              Zmień na {score}
+            </Button>
+          ))}
         </Stack>
       )}
     </Paper>

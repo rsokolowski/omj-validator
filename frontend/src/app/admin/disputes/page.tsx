@@ -10,7 +10,7 @@ export default function AdminDisputesPage() {
       <Box>
         <PageHeader
           title="Odwołania od ocen"
-          subtitle="Uczeń nie zgodził się z oceną, a AI proponuje wyższą. Ocena zmieni się dopiero po Twojej decyzji."
+          subtitle="AI sprawdziła pracę ponownie i nie zmieniła oceny, a uczeń nadal się nie zgadza. Decyzja należy do Ciebie. Gdy AI przyzna uczniowi rację, ocena zmienia się od razu."
         >
           <AdminNav current="/admin/disputes" />
         </PageHeader>

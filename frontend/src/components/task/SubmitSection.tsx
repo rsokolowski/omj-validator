@@ -144,8 +144,8 @@ export function SubmitSection({
   const [filesNotice, setFilesNotice] = useState("");
   const [solutionText, setSolutionText] = useState("");
   const [drawingOpen, setDrawingOpen] = useState(false);
-  // Last dispute state of the shown result; the history below is reloaded when it changes
-  const disputeStateRef = useRef<DisputeView["dispute_state"]>(null);
+  // Last dispute state and score of the shown result; the history below is reloaded when they change
+  const disputeStateRef = useRef<string | null>(null);
   // Numbers drawings within this visit: rysunek-1.png, rysunek-2.png, ...
   const drawingCounterRef = useRef(0);
   const normalizedText = normalizeSolutionText(solutionText);
@@ -206,8 +206,9 @@ export function SubmitSection({
 
   const handleDisputeView = useCallback(
     (view: DisputeView) => {
-      if (view.dispute_state === disputeStateRef.current) return;
-      disputeStateRef.current = view.dispute_state;
+      const state = view.dispute_state && `${view.dispute_state} ${view.score}`;
+      if (state === disputeStateRef.current) return;
+      disputeStateRef.current = state;
       const { score } = view;
       if (score !== null) {
         setUploadState((prev) =>

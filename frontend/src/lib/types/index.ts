@@ -76,7 +76,9 @@ export interface DisputeMessage {
   /** failed = no answer came, the message does not count */
   status: "checking" | "answered" | "failed" | DisputeState;
   score_before: number;
-  proposed_score: number | null;
+  new_score: number | null;
+  /** A person decided, not the model */
+  by_person: boolean;
   created_at: string;
 }
 
@@ -86,14 +88,16 @@ export interface DisputeView {
   score: number | null;
   max_score: number;
   messages: DisputeMessage[];
-  messages_left: number;
+  /** If the grade stays after the next message too, a person looks at the work */
+  person_next: boolean;
   can_send: boolean;
   dispute_state: DisputeState | null;
 }
 
 /** GET /api/admin/disputes */
 export interface AdminDispute extends DisputeMessage {
-  decided_at: string | null;
+  /** What the admin can raise the grade to; empty when nothing waits */
+  score_options: number[];
   history: DisputeMessage[];
   submission: {
     id: string;

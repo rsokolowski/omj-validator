@@ -1,6 +1,7 @@
 /**
- * "Nie zgadzam się z oceną": a child disputes a grade, the grader answers, a
- * proposed change waits for the admin's click. The solution text is invented.
+ * "Nie zgadzam się z oceną": a child disputes a grade; the grader raises it at
+ * once or keeps it, and a grade kept twice waits for the admin. The solution
+ * text is invented.
  */
 
 import { test, expect, type Page } from '@playwright/test';
@@ -33,7 +34,15 @@ test.describe('Disputed grades', () => {
     await expect(page.getByText(/Wynik: 5 \/ 6 punktów/)).toBeVisible({ timeout: 30000 });
   }
 
-  test('the grade stays: answer under the result, more messages possible', async ({ page }) => {
+  async function say(page: Page, button: string, message: string) {
+    const dispute = page.getByTestId('grade-dispute').first();
+    await dispute.getByRole('button', { name: button }).click();
+    await dispute.getByLabel('Z czym się nie zgadzasz?').fill(message);
+    await dispute.getByRole('button', { name: 'Wyślij' }).click();
+    return dispute;
+  }
+
+  test('the grade stays: answer under the result, one more message possible', async ({ page }) => {
     await submit(page);
     const dispute = page.getByTestId('grade-dispute').first();
     await dispute.getByRole('button', { name: 'Nie zgadzam się z oceną' }).click();
@@ -46,54 +55,65 @@ test.describe('Disputed grades', () => {
     await expect(dispute.getByText(/Punkt kosztuje krok/)).toBeVisible();
     await shot(page, 'child-keep');
     await dispute.getByRole('button', { name: 'Nadal się nie zgadzam' }).click();
-    await expect(dispute.getByText(/Zostały 2 wiadomości/)).toBeVisible();
+    await expect(dispute.getByText(/Jeśli program nie zmieni oceny, pracę obejrzy człowiek/)).toBeVisible();
+    await shot(page, 'child-second-message');
   });
 
-  test('a proposed change waits for the admin and then shows everywhere', async ({ page, context }) => {
+  test('a raised grade changes at once and everywhere', async ({ page, context }) => {
     await submit(page);
     // The same grade open in the history as well: both follow the dispute
     await page.getByRole('button', { name: /Rozwiń szczegóły rozwiązania numer/ }).first().click();
     await expect(page.getByRole('button', { name: 'Nie zgadzam się z oceną' })).toHaveCount(2);
-    const dispute = page.getByTestId('grade-dispute').first();
-    await dispute.getByRole('button', { name: 'Nie zgadzam się z oceną' }).click();
-    await dispute.getByLabel('Z czym się nie zgadzasz?').fill('Uzasadnienie jest w pierwszej linijce.');
-    await dispute.getByRole('button', { name: 'Wyślij' }).click();
-    await expect(dispute.getByText(/Proponowana zmiana: 5 → 6/)).toBeVisible({ timeout: 20000 });
+    const dispute = await say(page, 'Nie zgadzam się z oceną', 'Uzasadnienie jest w pierwszej linijce.');
+    await expect(dispute.getByText('Ocena zmieniona po sprawdzeniu: 6 (było 5).')).toBeVisible({ timeout: 20000 });
+    await expect(page.getByText(/Wynik: 6 \/ 6 punktów/)).toBeVisible();
     await expect(dispute.getByRole('button')).toHaveCount(0);
-    await shot(page, 'child-waiting');
     // The history below follows without a reload
-    await expect(page.getByText('Czeka na sprawdzenie').first()).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText('Ocena zmieniona', { exact: true }).first()).toBeVisible({ timeout: 15000 });
+    await shot(page, 'child-raised');
 
     await page.goto('/my-solutions');
-    await expect(page.getByText('Czeka na sprawdzenie').first()).toBeVisible();
+    await expect(page.getByText('Ocena zmieniona', { exact: true }).first()).toBeVisible();
+
+    // Nothing for the admin to decide
+    await loginAs(context, TEST_USERS.admin);
+    await page.goto('/admin/disputes');
+    await expect(page.getByText('Odwołania od ocen')).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    await expect(page.getByText('Uzasadnienie jest w pierwszej linijce.')).toHaveCount(0);
+  });
+
+  test('a grade kept twice waits for the admin, who picks the score', async ({ page, context }) => {
+    await submit(page);
+    let dispute = await say(page, 'Nie zgadzam się z oceną', 'Gdzie tu jest błąd?');
+    await expect(dispute.getByText('Ocena zostaje: 5.')).toBeVisible({ timeout: 20000 });
+    const second = `Dalej uważam, że jest dobrze. Próba ${Date.now()}.`;
+    dispute = await say(page, 'Nadal się nie zgadzam', second);
+    await expect(dispute.getByText(/Ocena na razie zostaje: 5\. Teraz pracę obejrzy człowiek/)).toBeVisible({
+      timeout: 20000,
+    });
+    await expect(dispute.getByRole('button')).toHaveCount(0);
+    await expect(page.getByText('Pracę sprawdzi człowiek').first()).toBeVisible({ timeout: 15000 });
+    await shot(page, 'child-waiting');
+
     // Stays open while the admin decides
     const openList = await context.newPage();
     await openList.goto('/my-solutions');
-    await expect(openList.getByText('Czeka na sprawdzenie')).toHaveCount(1);
+    await expect(openList.getByText('Pracę sprawdzi człowiek').first()).toBeVisible();
 
     await loginAs(context, TEST_USERS.admin);
     await page.goto('/admin/disputes');
-    const card = page.getByTestId('admin-dispute').last();
-    await expect(card.getByText('Uzasadnienie jest w pierwszej linijce.')).toBeVisible();
+    const card = page.getByTestId('admin-dispute').filter({ hasText: second });
+    await expect(card.getByRole('button', { name: 'Zostaw 5' })).toBeVisible();
     await shot(page, 'admin');
-    const before = await page.getByTestId('admin-dispute').count();
     await card.getByRole('button', { name: 'Zmień na 6' }).click();
-    await expect(page.getByTestId('admin-dispute')).toHaveCount(before - 1);
+    await expect(card).toHaveCount(0);
 
     await loginAs(context, TEST_USERS.default);
     await openList.getByRole('button', { name: /Rozwiń szczegóły rozwiązania zadania 3 z 2024/ }).first().click();
-    await expect(openList.getByText('Ocena zmieniona po sprawdzeniu: 6 (było 5).')).toBeVisible();
-    // Newest first; earlier runs leave changed grades of their own in the database
-    await expect(openList.getByText('Ocena zmieniona', { exact: true }).first()).toBeVisible();
-    await expect(openList.getByText('Czeka na sprawdzenie')).toHaveCount(0);
+    await expect(openList.getByText('Pracę sprawdził człowiek. Ocena zmieniona: 6 (było 5).')).toBeVisible();
+    await shot(openList, 'child-approved');
     await openList.close();
-
-    await page.goto('/my-solutions');
-    await page.waitForLoadState('networkidle');
-    await expect(page.getByText('Ocena zmieniona').first()).toBeVisible();
-    await page.getByRole('button', { name: /Rozwiń szczegóły rozwiązania zadania 3 z 2024/ }).first().click();
-    await expect(page.getByText('Ocena zmieniona po sprawdzeniu: 6 (było 5).')).toBeVisible();
-    await shot(page, 'child-approved');
   });
 
   test('no button under the maximum score', async ({ page, request }) => {

@@ -599,7 +599,7 @@ class DisputeRequest(BaseModel):
 
 
 class DisputeDecisionRequest(BaseModel):
-    accept: bool
+    score: Optional[int]  # the new, higher score; null keeps the grade
 
 
 class PatternDraft(BaseModel):

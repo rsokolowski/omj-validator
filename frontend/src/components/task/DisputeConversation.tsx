@@ -10,13 +10,13 @@ function outcome(m: DisputeMessage): { text: string; bg: string; color: string }
       return { text: `Ocena zostaje: ${m.score_before}.`, bg: "#f3f4f6", color: "#374151" };
     case "waiting":
       return {
-        text: `Proponowana zmiana: ${m.score_before} → ${m.proposed_score}. Czeka na potwierdzenie przez człowieka.`,
+        text: `Ocena na razie zostaje: ${m.score_before}. Teraz pracę obejrzy człowiek i zdecyduje.`,
         bg: "#eff6ff",
         color: "#1e40af",
       };
     case "approved":
       return {
-        text: `Ocena zmieniona po sprawdzeniu: ${m.proposed_score} (było ${m.score_before}).`,
+        text: `${m.by_person ? "Pracę sprawdził człowiek. Ocena zmieniona" : "Ocena zmieniona po sprawdzeniu"}: ${m.new_score} (było ${m.score_before}).`,
         bg: "#dcfce7",
         color: "#166534",
       };

@@ -45,9 +45,9 @@ def record_completed() -> None:
     _digest["completed"] += 1
 
 
-def record_grade_change_waiting() -> None:
-    """A disputed grade got a higher proposal that an admin has to approve."""
-    _digest["grade_changes"] += 1
+def record_dispute_waiting() -> None:
+    """The model kept a disputed grade and the student still disagrees; an admin has to decide."""
+    _digest["disputes"] += 1
 
 
 def record_failed(error: BaseException) -> None:
@@ -60,15 +60,13 @@ def take_digest_message() -> str | None:
     if not _digest:
         return None
     started, completed, failed = _digest["started"], _digest["completed"], _digest["failed"]
-    grade_changes = _digest["grade_changes"]
+    disputes = _digest["disputes"]
     lines = []
     if started or completed or failed:
         lines.append(f"📊 Last {DIGEST_MINUTES} min: {started} started, {completed} graded, {failed} failed")
     lines += [f"  {count}× {category}" for category, count in _failures.most_common()]
-    if grade_changes:
-        lines.append(
-            f"⚖️ {grade_changes} grade change{'s' if grade_changes > 1 else ''} waiting for you (admin panel)"
-        )
+    if disputes:
+        lines.append(f"⚖️ {disputes} disputed grade{'s' if disputes > 1 else ''} waiting for you (admin panel)")
     _digest.clear()
     _failures.clear()
     return "\n".join(lines)

@@ -1,10 +1,12 @@
-"""Disputed grades: a student's message, the grader's second look, the admin's decision.
+"""Disputed grades: a student's message, the grader's second look and, if they
+still disagree, a person's decision.
 
 A message is one grade_disputes row. start() stores it as "checking" and runs
 the model call as an in-process task (production: one worker), because a
-second look takes as long as a grading; the page polls view(). The model can
-only propose a higher score (app/ai/dispute_parsing.py) - submissions.score
-changes in decide(), after an admin's click, and nowhere else.
+second look takes as long as a grading; the page polls view(). A higher score
+from the model (it can never lower one, app/ai/dispute_parsing.py) applies at
+once. When it keeps a grade it has already kept for this student, the message
+waits for an admin, who sets the score or keeps it in decide().
 
 The same rule as in OMJ appeals: only the submitted work counts. The prompt
 (prompts/dispute_review.txt) tells the grader so.
@@ -23,7 +25,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from ..ai import AIProviderError, create_ai_provider
 from ..ai.requests import GradeReview
-from ..ai.parsing import is_unreadable_feedback
+from ..ai.parsing import is_unreadable_feedback, valid_scores
 from ..ai.spend import check_spend_limit, grade_sized_in_flight_seconds
 from ..config import settings
 from ..db.models import AIUsageDB, GradeDisputeDB, IssueType, SubmissionDB, SubmissionStatus
@@ -31,7 +33,7 @@ from ..db.private_tasks import AIUsageRepository
 from ..db.repositories import ensure_utc
 from ..db.session import SessionLocal
 from ..models import DISPUTE_MESSAGE_MAX, DisputeResult
-from ..notifications import record_grade_change_waiting
+from ..notifications import record_dispute_waiting
 from ..private_tasks.service import record_failed_call, reserve_ai_calls
 from ..scoring import get_max_score
 from ..storage import get_solution_pdf_path, get_task_pdf_path
@@ -67,6 +69,9 @@ FLAGGED_KEPT_ANSWER = (
     "Praca została sprawdzona jeszcze raz i ocena zostaje. "
     "Upewnij się, że zawiera wyłącznie rozwiązanie zadania, i wyślij ją ponownie."
 )
+FLAGGED_WAITING_ANSWER = "Praca została sprawdzona jeszcze raz. Program nie zmienił oceny."  # a person is next
+# Replaces a comment that said the work could not be graded, when a person raised the score
+PERSON_RAISED_FEEDBACK = "Pracę sprawdził człowiek i zmienił ocenę."
 TOO_SHORT = "Napisz, z czym się nie zgadzasz."
 TOO_LONG = f"Wiadomość jest za długa (maksymalnie {DISPUTE_MESSAGE_MAX} znaków)."
 
@@ -152,14 +157,22 @@ def _messages_left(rows: list[GradeDisputeDB]) -> int:
     return max(0, MESSAGES_PER_GRADE - sum(1 for r in rows if r.status != FAILED))
 
 
+def _person_next(earlier: list[GradeDisputeDB]) -> bool:
+    """Whether a person decides if the model keeps the grade in answer to the next message.
+
+    Once it has already kept it, or when that message is the last one.
+    """
+    return any(r.status == ANSWERED for r in earlier) or _messages_left(earlier) <= 1
+
+
 def _is_closed(submission: SubmissionDB, rows: list[GradeDisputeDB]) -> bool:
-    """No more messages: nothing to raise, all used, or a person has kept the grade."""
+    """No more messages: nothing to raise, all used, or a person has decided."""
     return (
         submission.status != SubmissionStatus.COMPLETED
         or submission.score is None
         or submission.score >= get_max_score(submission.etap)
         or _messages_left(rows) == 0
-        or any(r.status == REJECTED for r in rows)
+        or any(r.decided_at for r in rows)
     )
 
 
@@ -170,7 +183,8 @@ def serialize_message(row: GradeDisputeDB) -> dict:
         "answer": row.answer,
         "status": row.status,
         "score_before": row.score_before,
-        "proposed_score": row.proposed_score,
+        "new_score": row.proposed_score,
+        "by_person": row.decided_at is not None,
         "created_at": ensure_utc(row.created_at).isoformat(),
     }
 
@@ -186,7 +200,7 @@ def view(db: Session, submission: SubmissionDB) -> dict:
         "score": submission.score,
         "max_score": get_max_score(submission.etap),
         "messages": [serialize_message(r) for r in shown],
-        "messages_left": _messages_left(rows),
+        "person_next": _person_next(rows),
         "can_send": not _is_closed(submission, rows) and not any(r.status in OPEN_STATES for r in rows),
         "dispute_state": next((r.status for r in reversed(rows) if r.status in LISTED_STATES), None),
     }
@@ -397,17 +411,53 @@ def _save(db: Session, dispute_id: int, usage_id: int, result: DisputeResult) ->
     if row is None or row.status != CHECKING:
         logger.info(f"[Dispute {dispute_id}] Gone or settled meanwhile, nothing saved")
         return
-    flagged = row.submission.issue_type == IssueType.INJECTION
-    row.answer = FLAGGED_KEPT_ANSWER if flagged and not result.raises else result.answer
-    row.proposed_score = result.score if result.raises else None
-    row.status = WAITING if result.raises else ANSWERED
-    db.commit()
+    submission = row.submission
+    if submission.score != row.score_before:
+        # Changed meanwhile: the answer is about a grade that is no longer there
+        row.status = FAILED
+        db.commit()
+        logger.info(f"[Dispute {dispute_id}] The grade changed meanwhile, answer dropped")
+        return
     if result.raises:
-        record_grade_change_waiting()
+        row.answer = result.answer
+        row.status = APPROVED
+        row.proposed_score = result.score
+        _raise_score(submission, result.score, result.answer)
+    else:
+        earlier = [r for r in _rows(db, submission.id) if r.id < row.id]
+        row.status = WAITING if _person_next(earlier) else ANSWERED
+        row.answer = result.answer
+        if submission.issue_type == IssueType.INJECTION:
+            row.answer = FLAGGED_WAITING_ANSWER if row.status == WAITING else FLAGGED_KEPT_ANSWER
+    db.commit()
+    if row.status == WAITING:
+        record_dispute_waiting()
     logger.info(f"[Dispute {dispute_id}] {row.status}, answer_chars={len(result.answer)}")
 
 
+def _raise_score(submission: SubmissionDB, score: int, feedback: str) -> None:
+    """The new score; the first one stays in scoring_meta["before_dispute"].
+
+    ``feedback`` replaces the comment only when that says the work could not be graded.
+    """
+    before = {"score": submission.score, "issue_type": submission.issue_type.value}
+    if submission.issue_type != IssueType.NONE or is_unreadable_feedback(submission.feedback):
+        before["feedback"] = submission.feedback
+        submission.feedback = feedback
+        submission.issue_type = IssueType.NONE
+        submission.abuse_score = 0
+    submission.score = score
+    # A second change must not overwrite what the grader first gave
+    submission.scoring_meta = {"before_dispute": before, **(submission.scoring_meta or {})}
+
+
 # ----------------------------------------------------------------------- admin
+
+
+def higher_scores(submission: SubmissionDB) -> list[int]:
+    """What an admin can raise the grade to: the rest of the stage's ladder."""
+    current = submission.score or 0
+    return sorted(s for s in valid_scores(submission.etap or "etap2") if s > current)
 
 
 def list_for_admin(db: Session, waiting_only: bool, limit: int = 50) -> list[GradeDisputeDB]:
@@ -424,32 +474,32 @@ def list_for_admin(db: Session, waiting_only: bool, limit: int = 50) -> list[Gra
 
 
 def graded_feedback(row: GradeDisputeDB) -> Optional[str]:
-    """The comment the disputed grade came with, also after decide() replaced it."""
+    """The comment the disputed grade came with, also after _raise_score() replaced it."""
     before = (row.submission.scoring_meta or {}).get("before_dispute") or {}
-    return before.get("feedback") or row.submission.feedback
+    if before.get("feedback") and before.get("score") == row.score_before:
+        return before["feedback"]
+    return row.submission.feedback
 
 
-def decide(db: Session, dispute_id: int, accept: bool, admin_email: Optional[str]) -> GradeDisputeDB:
-    """Apply an admin's click. 404 for an unknown id, 409 when it is not waiting any more."""
+def decide(db: Session, dispute_id: int, score: Optional[int], admin_email: Optional[str]) -> GradeDisputeDB:
+    """Apply an admin's click: a higher ``score``, or None to keep the grade.
+
+    404 for an unknown id, 409 when it is not waiting any more, 422 for a score
+    that is not higher or not on the stage's ladder.
+    """
     row = db.query(GradeDisputeDB).filter(GradeDisputeDB.id == dispute_id).with_for_update().first()
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Nie znaleziono prośby")
     if row.status != WAITING:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Ta prośba jest już rozpatrzona.")
-    if accept:
-        submission = row.submission
-        before = {"score": submission.score, "issue_type": submission.issue_type.value}
-        if submission.issue_type != IssueType.NONE or is_unreadable_feedback(submission.feedback):
-            # The stored feedback says the work could not be graded; the answer replaces it
-            before["feedback"] = submission.feedback
-            submission.feedback = row.answer
-            submission.issue_type = IssueType.NONE
-            submission.abuse_score = 0
-        submission.score = row.proposed_score
-        # A second approved dispute must not overwrite what the grader first gave
-        submission.scoring_meta = {"before_dispute": before, **(submission.scoring_meta or {})}
-    row.status = APPROVED if accept else REJECTED
+    if score is not None:
+        if score not in higher_scores(row.submission):
+            db.rollback()
+            raise HTTPException(status_code=422, detail="Tej pracy nie można dać takiej oceny.")
+        _raise_score(row.submission, score, PERSON_RAISED_FEEDBACK)
+        row.proposed_score = score
+    row.status = APPROVED if score is not None else REJECTED
     row.decided_at = _now()
     row.decided_by = admin_email
     db.commit()

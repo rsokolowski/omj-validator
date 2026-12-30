@@ -2179,7 +2179,7 @@ async def admin_disputes(request: Request, waiting: bool = True, db: Session = D
         user = sub.user
         items.append({
             **dispute_service.serialize_message(row),
-            "decided_at": ensure_utc(row.decided_at).isoformat() if row.decided_at else None,
+            "score_options": dispute_service.higher_scores(sub) if row.status == dispute_service.WAITING else [],
             "history": [
                 dispute_service.serialize_message(r)
                 for r in sub.disputes
@@ -2214,10 +2214,10 @@ async def admin_decide_dispute(
     body: DisputeDecisionRequest,
     db: Session = Depends(get_db),
 ):
-    """Approve the proposed score or keep the grade (admin only)."""
+    """Raise the grade or keep it (admin only)."""
     _require_admin(request)
     admin = get_current_user(request) or {}
-    row = dispute_service.decide(db, dispute_id, body.accept, admin.get("email"))
+    row = dispute_service.decide(db, dispute_id, body.score, admin.get("email"))
     submission_id, subject, state = row.submission_id, row.submission.user_id, row.status
     await _record_admin_access(
         request, resource="admin_dispute_decision", subject_user_id=subject, resource_id=submission_id

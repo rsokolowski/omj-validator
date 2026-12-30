@@ -106,7 +106,7 @@ omj-validator/
 │   ├── private_tasks/      # "Moje zadania": router (routes.py) + files/limits (service.py)
 │   ├── patterns/           # "Wzorce": routes, service, srs.py (scheduling), linking.py,
 │   │                       # exercises.py (background exercise batches + pool top-up)
-│   ├── disputes/           # "Nie zgadzam się z oceną": service (message, check, admin decision) + routes
+│   ├── disputes/           # "Nie zgadzam się z oceną": service (message, check, raise or admin decision) + routes
 │   ├── push/               # Phone reminders about due patterns: Web Push (VAPID), daily run, /api/push
 │   ├── db/                 # Database layer
 │   │   ├── session.py      # SQLAlchemy engine, get_db dependency
@@ -260,8 +260,8 @@ POST   /api/push/test                        # Sample notification to own device
 # Admin (ADMIN_EMAILS only)
 GET    /api/admin/ai-config                  # Active provider/model, catalog, per-provider key/approval state, failover/breaker
 PUT    /api/admin/ai-config                  # Switch provider/model (pings the model first; 502 if it fails)
-GET    /api/admin/disputes                   # Disputed grades waiting for a decision (?waiting=false: latest 50 messages)
-POST   /api/admin/disputes/{id}/decision     # {accept} - the only place a disputed score changes
+GET    /api/admin/disputes                   # Grades kept twice, waiting for a decision (?waiting=false: latest 50 messages)
+POST   /api/admin/disputes/{id}/decision     # {score}: a higher score of the stage, null = keep
 ```
 
 **Auth routes**:
@@ -296,7 +296,7 @@ GET  /uploads/{path}                 # Serve uploaded images
 - `submissions` - Solution submissions (user_id FK, year, etap, task_number, score, feedback,
   `photo_hashes`: SHA-256 per uploaded photo, NULL before 2026-12-14)
 - `grade_disputes` - One message about a grade, the model's answer, status (checking / answered /
-  waiting / approved / rejected / failed) and the admin's decision; one open row per submission
+  waiting / approved / rejected / failed; `decided_at` only when an admin decided); one open row per submission
   (partial unique index), deleted with the submission
 - `deleted_account_quota` - Short-lived, pseudonymous rate-limit tombstones left by
   self-service account deletion, so erasing an account cannot reset the daily limit
@@ -384,11 +384,12 @@ GET  /uploads/{path}                 # Serve uploaded images
 
    **Disputed grades** ("Nie zgadzam się z oceną", `app/disputes/service.py`): a message starts an
    in-process check (own session, a grading slot) - `review_grade` sends the grading's own
-   material with `prompts/dispute_review.txt`, the old feedback and the conversation. The model may
-   only propose a higher score from the stage's ladder; `submissions.score` changes in `decide()`
-   after an admin's click (`/admin/disputes`), the old score stays in
-   `scoring_meta["before_dispute"]`. As in OMJ appeals only the submitted work counts. After a
-   person kept the grade the dispute is closed. Telegram gets a count in the digest, never a ping.
+   material with `prompts/dispute_review.txt`, the old feedback and the conversation. A higher
+   score from the stage's ladder applies at once (owner decision 2026-12-30); the model can never
+   lower one. When it keeps a grade it already kept for this student (or answers the last message),
+   the case waits for an admin (`/admin/disputes`), who picks a higher score or keeps the grade -
+   then the dispute is closed. The first score stays in `scoring_meta["before_dispute"]`. As in
+   OMJ appeals only the submitted work counts. Telegram gets a count in the digest, never a ping.
 
 3. **AI Integration**: One provider at a time - Gemini (File API) or Claude (Anthropic Messages
    API, PDFs and photos inline) - chosen by an admin in `/admin/settings` from
@@ -501,7 +502,7 @@ EMAIL_BACKEND=console                 # "console" (logs + in-memory outbox) or "
 # EMAIL_FROM=Trener OMJ <noreply@omj-validator.pl>
 # EMAIL_REPLY_TO=kontakt@omj-validator.pl
 # PUBLIC_BASE_URL=https://omj-validator.pl   # absolute links + e-mail logo
-# TERMS_VERSION=2026-12-29            # stored with each consent; bump with LAST_UPDATED in /regulamin
+# TERMS_VERSION=2026-12-30            # stored with each consent; bump with LAST_UPDATED in /regulamin
 
 # Data retention (RODO art. 5(1)(e) - storage limitation)
 # 0 disables a pass; docker-compose.yml disables both for local dev.

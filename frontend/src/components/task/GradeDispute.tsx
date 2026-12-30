@@ -13,14 +13,9 @@ const POLL_MS = 2500;
 
 const isChecking = (view?: DisputeView) => view?.messages.some((m) => m.status === "checking") ?? false;
 
-/** "została 1 wiadomość", "zostały 2 wiadomości" */
-function leftText(left: number): string {
-  return left === 1 ? "Została 1 wiadomość do tej oceny." : `Zostały ${left} wiadomości do tej oceny.`;
-}
-
 /**
- * "Nie zgadzam się z oceną": a message about a grade, the grader's second look
- * and - when it proposes a higher score - the wait for a person's decision.
+ * "Nie zgadzam się z oceną": a message about a grade and the grader's second look,
+ * which may raise the score at once; if it keeps the grade twice, a person decides.
  * Renders nothing when there is nothing to send and nothing was sent.
  * `onView` (a stable function) gets every state shown here, so the page around it
  * can keep its own score and chip in step.
@@ -94,8 +89,7 @@ export function GradeDispute({
 
       {failed && !open && (
         <Alert severity="warning" sx={{ mt: 1.5 }}>
-          Nie udało się sprawdzić tej wiadomości. Nie zmniejsza liczby wiadomości do tej oceny – możesz wysłać ją jeszcze
-          raz albo napisać inaczej.
+          Nie udało się sprawdzić tej wiadomości. Możesz wysłać ją jeszcze raz albo napisać inaczej.
         </Alert>
       )}
 
@@ -138,7 +132,7 @@ export function GradeDispute({
             sx={{ color: tooLong ? "error.main" : "grey.700", mt: 0.75 }}
           >
             {count}/{DISPUTE_MESSAGE_MAX} znaków. Liczy się to, co jest w wysłanej pracy. Ocena nie może się przez to
-            obniżyć. {leftText(data.messages_left)}
+            obniżyć.{data.person_next && " Jeśli program nie zmieni oceny, pracę obejrzy człowiek i to on zdecyduje."}
           </Typography>
           {error && (
             <Alert severity="error" sx={{ mt: 1 }}>

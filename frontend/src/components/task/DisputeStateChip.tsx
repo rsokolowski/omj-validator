@@ -2,9 +2,9 @@ import { Chip } from "@mui/material";
 import type { DisputeState } from "@/lib/types";
 
 const STATES: Record<DisputeState, { label: string; bg: string; color: string; border: string }> = {
-  waiting: { label: "Czeka na sprawdzenie", bg: "#eff6ff", color: "#1e40af", border: "#bfdbfe" },
+  waiting: { label: "Pracę sprawdzi człowiek", bg: "#eff6ff", color: "#1e40af", border: "#bfdbfe" },
   approved: { label: "Ocena zmieniona", bg: "#dcfce7", color: "#166534", border: "#86efac" },
-  rejected: { label: "Sprawdzona przez człowieka", bg: "#f3f4f6", color: "#374151", border: "#d1d5db" },
+  rejected: { label: "Pracę sprawdził człowiek", bg: "#f3f4f6", color: "#374151", border: "#d1d5db" },
 };
 
 /** What happened to a disputed grade, next to its score in the history lists. */
